@@ -1,0 +1,379 @@
+// 長期休業課題: 画面・進め方・記録・スタンプ・提出用の画面(すべての課題に共通)
+// 読みこむ順番: common/katex/katex.min.js → common/judge.js(判定と式の表示。毎日3分数学と同じ) → common/figs.js(問題の図) → <科目>-data.js(KADAI) → このファイル
+//
+// 課題のきまり(CLAUDE.md):
+//   1回 = 5つの型から1問ずつ(型1→型5)。間違えたら、解説を見たあと、同じ型の別の数値の問題で解き直す。
+//   5つの型すべてに正解したら、その回が完了。完了した日にスタンプ(1日1個。期間の中だけ)。
+//   次の回は、前の回を完了した次の日に開く。完了した回はいつでも解き直せるが、スタンプも完了日時も変わらない。
+//   ?test=1 は先生用の確認モード(日付に関係なく解ける。記録は保存名の後ろに _test を付けた別の名前)。
+//   確認モードだけ、?test=1&day=2026-12-25 のように日付を変えて見られる。
+//
+// 生徒の記録を守る約束(変えない): 保存名、rounds[回]={done,at,day,inPeriod}、stamps(すうがくRPG・ペットが読む)
+
+/* ============================================================
+ * 1. 設定
+ * ============================================================ */
+const KK_URL = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
+const TEST_MODE = KK_URL.get('test') === '1';
+const STORE_KEY = KADAI.storage + (TEST_MODE ? '_test' : '');   // 確認モードは本番と別の保存名
+const ROUNDS = KADAI.rounds;
+const N_ROUNDS = ROUNDS.length;
+const N_TYPES = 5;
+const DIGIT_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '−', '0', '⌫'];
+const REWARD = 'ゲームのごほうびは成績に関係ありません。';
+const WEEK = '日月火水木金土';
+
+/* ============================================================
+ * 2. 日付(端末の時計で決める)
+ * ============================================================ */
+const pad2 = n => String(n).padStart(2, '0');
+const dayOf = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+// 今の日時。確認モードで ?day=YYYY-MM-DD があれば、日付だけその日にする(時刻は今のまま)
+function nowDate() {
+  const d = new Date(), day = KK_URL.get('day');
+  if (TEST_MODE && /^\d{4}-\d{2}-\d{2}$/.test(day || '')) {
+    const [y, m, dd] = day.split('-').map(Number);
+    d.setFullYear(y, m - 1, dd);
+  }
+  return d;
+}
+const today = () => dayOf(nowDate());
+const inPeriod = day => day >= KADAI.start && day <= KADAI.end;
+// 期間の外で完了した回の表示。期間の前(確認モードだけで起きる)は「期間外」、期間のあとは「期間後」
+const outOf = day => day < KADAI.start ? '期間外' : '期間後';
+// 端末の時刻のまま、時差つきで書く(例: 2026-12-21T19:05:12+09:00)
+function isoLocal(d) {
+  const off = -d.getTimezoneOffset(), a = Math.abs(off);
+  return `${dayOf(d)}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}${off >= 0 ? '+' : '-'}${pad2(Math.floor(a / 60))}:${pad2(a % 60)}`;
+}
+// 「12/21」「12/21(月)」
+function mdOf(day, week) {
+  const [y, m, d] = day.split('-').map(Number);
+  return `${m}/${d}` + (week ? `(${WEEK[new Date(y, m - 1, d).getDay()]})` : '');
+}
+// 完了日時の表示「12/21 19:05」(記録の文字から読む)
+const mdhm = iso => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))} ${iso.slice(11, 16)}`;
+
+/* ============================================================
+ * 3. 問題(毎日3分数学の makeQuestions と同じ作り方)
+ *    行は [問題文, 答え, 指示, { kai, betsu, fig }]。答えの | は別の書き方、/ があれば分数の入力欄
+ *    fig があれば、問題文の下に図を出す(common/figs.js の KFIG.draw)
+ * ============================================================ */
+function makeQuestion(row, ins) {
+  const [q, a, i, opt] = row, { kai, betsu, fig } = opt || {}, alts = a.split('|');
+  const o = { q, i: i || ins, kai: kai || [], betsu: betsu || [] };
+  if (fig) o.fig = fig;
+  if (alts[0].includes('/')) { o.m = 'f'; o.f = alts.map(z => z.split('/')); }
+  else { o.m = 'n'; o.a = alts; }
+  o.x = alts[0];
+  return o;
+}
+const BANK = ROUNDS.map(r => r.types.map(t => t.rows.map(row => makeQuestion(row, t.ins))));
+// 判定(毎日3分数学の check() と同じ比べ方)。input は {answer} か {num, den}
+function judgeAnswer(q, input) {
+  if (q.m === 'f') return q.f.some(([n, d]) => canon(input.num) === canon(n) && canon(input.den) === canon(d));
+  const L = looseOf(q);
+  return q.a.map(a => canonAns(a, L)).includes(canonAns(input.answer, L));
+}
+
+/* ============================================================
+ * 4. 記録
+ *    { v:1, kadai, subject, title, total, rounds:{回:{done,at,day,inPeriod}}, stamps:[日付], work:{cur, used} }
+ *    work はアプリの中だけで使う(途中の回の状態と、使った問題の回数)。RPG・ペットは rounds と stamps だけを読む
+ * ============================================================ */
+let kkMemory = null;   // 保存場所が使えないとき(プレビューなど)は、このページの中だけで覚えておく
+function readStore() {
+  try { return localStorage.getItem(STORE_KEY); } catch (e) { return kkMemory; }
+}
+function writeStore(v) {
+  kkMemory = v;
+  try { localStorage.setItem(STORE_KEY, v); } catch (e) { /* 保存できない端末でも解けるようにする */ }
+}
+function blankState() {
+  return { v: 1, kadai: KADAI.kadai, subject: KADAI.subject, title: KADAI.title, total: N_ROUNDS, rounds: {}, stamps: [], work: { cur: null, used: {} } };
+}
+function loadState() {
+  const raw = readStore(), P = blankState();
+  let o = null;
+  try { o = JSON.parse(raw || 'null'); }
+  catch (e) { try { localStorage.setItem(STORE_KEY + '_broken', raw); } catch (e2) { /* 読めない記録も消さずに取っておく */ } }
+  if (o && typeof o === 'object') {
+    for (const k in o) if (!(k in P)) P[k] = o[k];   // 知らない項目も残す
+    if (o.rounds && typeof o.rounds === 'object') P.rounds = o.rounds;
+    if (Array.isArray(o.stamps)) P.stamps = o.stamps;
+    if (o.work && typeof o.work === 'object') { P.work.cur = o.work.cur || null; P.work.used = o.work.used || {}; }
+  }
+  return P;
+}
+let P = loadState();
+function save() { writeStore(JSON.stringify(P)); }
+
+/* ============================================================
+ * 5. 進め方
+ * ============================================================ */
+// 回の状態: done 完了 / open 解ける / tomorrow 明日から / locked 前の回のあと / before 期間の前
+function roundStatus(n) {
+  const d = today(), rec = P.rounds[n];
+  if (rec && rec.done) return 'done';
+  if (TEST_MODE) return 'open';
+  if (d < KADAI.start) return 'before';
+  if (n === 1) return 'open';
+  const prev = P.rounds[n - 1];
+  if (!prev || !prev.done) return 'locked';
+  return prev.day < d ? 'open' : 'tomorrow';
+}
+// 「完了 ○/10」: 期間の中で完了した回の数
+const doneCount = () => Object.keys(P.rounds).filter(k => P.rounds[k] && P.rounds[k].done && P.rounds[k].inPeriod).length;
+// その型の問題を1つ選ぶ。使った回数の少ない問題から(exclude は、いま間違えた問題)
+function pickRow(n, t, exclude) {
+  const k = n + '-' + t, rows = BANK[n - 1][t].length, old = P.work.used[k] || [];
+  const u = Array.from({ length: rows }, (_, i) => old[i] || 0);
+  let cand = u.map((c, i) => i).filter(i => i !== exclude || rows === 1);
+  const min = Math.min(...cand.map(i => u[i]));
+  cand = cand.filter(i => u[i] === min);
+  const i = cand[Math.floor(Math.random() * cand.length)];
+  u[i]++;
+  P.work.used[k] = u;
+  return i;
+}
+// 回を始める(途中の回なら続きから)。解けない回なら false
+function beginRound(n) {
+  const st = roundStatus(n);
+  if (st !== 'open' && st !== 'done') return false;
+  let c = P.work.cur;
+  if (!c || c.r !== n || !Array.isArray(c.cleared) || c.cleared.length !== N_TYPES || c.cleared.every(Boolean))
+    c = P.work.cur = { r: n, cleared: Array(N_TYPES).fill(false), t: 0, row: null, rowT: -1, mustRetry: false };
+  c.t = c.cleared.indexOf(false);
+  // 間違えたまま閉じたときは、別の問題にする(見た正解をそのまま入力できないように)
+  if (c.mustRetry && c.rowT === c.t) { c.row = pickRow(n, c.t, c.row); c.mustRetry = false; }
+  if (c.rowT !== c.t || typeof c.row !== 'number' || !BANK[n - 1][c.t][c.row]) { c.row = pickRow(n, c.t, -1); c.rowT = c.t; c.mustRetry = false; }
+  save();
+  return true;
+}
+function current() {
+  const c = P.work.cur;
+  if (!c) return null;
+  return { n: c.r, t: c.t, row: c.row, q: BANK[c.r - 1][c.t][c.row], cleared: c.cleared.filter(Boolean).length };
+}
+// 答え合わせ。正解なら型をクリア
+function answer(input) {
+  const c = P.work.cur, q = BANK[c.r - 1][c.t][c.row], ok = judgeAnswer(q, input);
+  if (ok) c.cleared[c.t] = true; else c.mustRetry = true;
+  save();
+  return { ok, q, last: ok && c.cleared.every(Boolean) };
+}
+// 正解のあと: 次の型へ。5つの型すべてに正解していれば完了(完了の結果を返す)
+function nextQuestion() {
+  const c = P.work.cur;
+  if (c.cleared.every(Boolean)) return finishRound();
+  c.t = c.cleared.indexOf(false);
+  c.row = pickRow(c.r, c.t, -1);
+  c.rowT = c.t;
+  c.mustRetry = false;
+  save();
+  return null;
+}
+// 間違えたあと: 同じ型の別の数値の問題
+function retrySame() {
+  const c = P.work.cur;
+  c.row = pickRow(c.r, c.t, c.row);
+  c.rowT = c.t;
+  c.mustRetry = false;
+  save();
+}
+// 回の完了。はじめて完了したときだけ、完了日時を記録し、期間の中ならその日のスタンプを押す(1日1個)
+function finishRound() {
+  const c = P.work.cur, n = c.r, d = nowDate(), day = dayOf(d);
+  const res = { n, day, replay: !!(P.rounds[n] && P.rounds[n].done), stamp: false, inPeriod: inPeriod(day) };
+  if (!res.replay) {
+    P.rounds[n] = { done: true, at: isoLocal(d), day, inPeriod: res.inPeriod };
+    if (res.inPeriod && !P.stamps.includes(day)) { P.stamps.push(day); P.stamps.sort(); res.stamp = true; }
+  }
+  P.work.cur = null;
+  save();
+  return res;
+}
+
+/* ============================================================
+ * 6. 画面の中身(HTML の文字列を作るだけ。テストからも呼ぶ)
+ * ============================================================ */
+function testBar() {
+  if (!TEST_MODE) return '';
+  return `<div class="testbar"><b>先生用 確認モード(記録は本番と別)</b><br>日付: ${mdOf(today(), 1)}。` +
+    'URL に &amp;day=2026-12-25 のように足すと、日付を変えて見られます。<br><button data-go="reset">確認モードの記録を消す</button></div>';
+}
+function homeHTML() {
+  const d = today(), cur = P.work.cur;
+  let h = testBar() + `<header><span class="tag">${KADAI.season}・${KADAI.subjectName}</span><h1>${KADAI.title}</h1>` +
+    `<p class="period">期間 ${mdOf(KADAI.start, 1)}〜${mdOf(KADAI.end, 1)}。1日1回、全問正解でスタンプ1個。</p></header>`;
+  if (d < KADAI.start) h += `<p class="notice">${mdOf(KADAI.start)}から始まります${TEST_MODE ? '(確認モードでは解けます)' : ''}</p>`;
+  else if (d > KADAI.end) h += '<p class="notice">課題の期間は終わりました。解き直しはできますが、スタンプは押せません。</p>';
+  h += `<p class="count">完了 <b>${doneCount()}</b>/${N_ROUNDS}</p><ol class="rounds">`;
+  ROUNDS.forEach((r, i) => {
+    const n = i + 1, st = roundStatus(n), rec = P.rounds[n], going = cur && cur.r === n;
+    let label;
+    if (st === 'done') label = `✓ ${mdhm(rec.at)} 完了${rec.inPeriod ? '' : `(${outOf(rec.day)})`}・${going ? '解き直しの続き' : 'もう一度'}`;
+    else if (st === 'open') label = going ? `▶ 途中(正解 ${cur.cleared.filter(Boolean).length}/${N_TYPES})・続きから` : '▶ 今日の課題';
+    else if (st === 'tomorrow') label = '🔒 明日から';
+    else if (st === 'before') label = `🔒 ${mdOf(KADAI.start)}から`;
+    else label = '🔒 前の回のあとに開く';
+    const can = st === 'open' || st === 'done';
+    h += `<li class="${st}"><button data-round="${n}"${can ? '' : ' disabled'}><span class="no">第${n}回</span><span class="nm">${nameHTML(r.name)}</span><span class="st">${label}</span></button></li>`;
+  });
+  return h + '</ol><button class="action" data-go="submit">提出用の画面</button>' +
+    `<p class="note reward">${REWARD}</p><p class="note">記録はこの端末・このブラウザに保存されます。</p>`;
+}
+function keyLayout(keys) {
+  const fn = keys.filter(v => !DIGIT_KEYS.includes(v));
+  while (fn.length % 3) fn.push('');
+  return [...fn, ...DIGIT_KEYS, 'クリア'];
+}
+// 回の名前。f′(x) の「′」はふつうの文字だと前後があくので、「′」をふくむ名前だけ KaTeX で表示する
+// (ほかの名前は文字のまま。「√」だけ・「(1)」だけの名前を KaTeX にすると形がくずれるため)
+const nameHTML = s => s.includes('′') ? mathHTML(s) : esc(s);
+// 問題の図(図のない問題は空)
+const figHTML = q => q.fig && typeof KFIG !== 'undefined' ? `<div class="qfig">${KFIG.draw(q.fig)}</div>` : '';
+function quizHTML() {
+  const c = current(), r = ROUNDS[c.n - 1], ty = r.types[c.t], q = c.q;
+  const keys = keyLayout(r.keys).map(v => !v ? '<span></span>' : `<button type="button" data-key="${v}"${v === 'クリア' ? ' class="wide"' : ''}>${v}</button>`).join('');
+  return testBar() +
+    `<div class="qtop"><button class="back" data-go="home">◀ もどる</button><span class="group">第${c.n}回 ${nameHTML(r.name)}${P.rounds[c.n] ? '・解き直し' : ''}</span></div>` +
+    `<p class="use">▶ ${mathHTML(r.use)}</p>` +
+    `<div class="head"><span>問題 ${c.t + 1}/${N_TYPES}　${mathHTML(ty.name)}</span><span>正解 ${c.cleared}/${N_TYPES}</span></div>` +
+    `<div class="bar"><i style="width:${c.cleared / N_TYPES * 100}%"></i></div>` +
+    '<div id="quiz">' +
+    `<div class="question"><div class="formula math" id="question">${questionHTML(q.q)}</div>${figHTML(q)}<div class="instruction" id="instruction">${instructionHTML(q.i)}</div></div>` +
+    `<div id="normal" class="box${q.m === 'n' ? '' : ' hide'}"><div id="answer" class="field" data-field="answer" data-placeholder="答えを入力"></div></div>` +
+    `<div id="fraction" class="frac${q.m === 'f' ? '' : ' hide'}"><div class="box"><div id="numerator" class="field" data-field="numerator" data-placeholder="分子"></div><div class="line"></div>` +
+    '<div id="denominator" class="field" data-field="denominator" data-placeholder="分母"></div></div><div class="hint" id="fractionHint">分子を入力中(分母をタップすると分母に入力)</div></div>' +
+    `<div class="keys" id="keys">${keys}</div><div id="feedback" class="hide"></div><button class="action" id="action" data-go="action" disabled>答え合わせ</button></div>`;
+}
+function finishHTML(f) {
+  const next = f.n < N_ROUNDS ? f.n + 1 : 0, all = Object.keys(P.rounds).filter(k => P.rounds[k].done).length === N_ROUNDS;
+  let msg;
+  if (f.replay) msg = '解き直しができました。(解き直しでは、スタンプは増えません)';
+  else if (f.stamp) msg = `今日(${mdOf(f.day, 1)})のスタンプを押しました。`;
+  else if (f.inPeriod) msg = '今日のスタンプは、もう押してあります。';
+  else if (f.day < KADAI.start) msg = '期間の前なので、スタンプは押せません。完了日時は「期間外」として記録しました。';
+  else msg = '課題の期間が終わったので、スタンプは押せません。完了日時は「期間後」として記録しました。';
+  let nx = '';
+  if (!f.replay && all) nx = '<p><b>10回すべて完了しました！</b> 提出用の画面をスクリーンショットして提出しましょう。</p>';
+  else if (!f.replay && next && !TEST_MODE) nx = `<p>第${next}回は、明日から解けます。</p>`;
+  return testBar() + `<div class="finish"><div class="stamp">${f.stamp ? '⭐' : '✓'}</div><h2>第${f.n}回 完了！</h2><p>${msg}</p>${nx}` +
+    `<p class="count">完了 <b>${doneCount()}</b>/${N_ROUNDS}</p><button class="action" data-go="submit">提出用の画面</button>` +
+    '<button class="action sub" data-go="home">はじめの画面へ</button></div>';
+}
+// 提出用の画面: スマホ縦向きの1画面に収める。名前の入力欄は作らない
+function submitHTML() {
+  const now = nowDate(), td = dayOf(now);
+  const [sy, sm, sd] = KADAI.start.split('-').map(Number), [ey, em, ed] = KADAI.end.split('-').map(Number);
+  const first = new Date(sy, sm - 1, sd), last = new Date(ey, em - 1, ed);
+  first.setDate(first.getDate() - first.getDay());          // 期間の最初の日の週の日曜日から
+  last.setDate(last.getDate() + 6 - last.getDay());         // 期間の最後の日の週の土曜日まで
+  let cal = WEEK.split('').map(w => `<div class="wk">${w}</div>`).join('');
+  for (const d = new Date(first.getTime()); d <= last; d.setDate(d.getDate() + 1)) {
+    const k = dayOf(d), inp = inPeriod(k), st = inp && P.stamps.includes(k);
+    const label = d.getDate() === 1 || k === KADAI.start ? `${d.getMonth() + 1}/${d.getDate()}` : String(d.getDate());
+    cal += `<div class="cd${inp ? '' : ' out'}${st ? ' stamp' : ''}${k === td ? ' today' : ''}"><small>${label}</small>${st ? '⭐' : ''}</div>`;
+  }
+  const rs = ROUNDS.map((r, i) => {
+    const rec = P.rounds[i + 1];
+    return `<li><span>第${i + 1}回</span>${rec && rec.done ? `<b>${mdhm(rec.at)}</b>${rec.inPeriod ? '' : `<em>${outOf(rec.day)}</em>`}` : '<i>－</i>'}</li>`;
+  }).join('');
+  const stamps = P.stamps.filter(inPeriod).length;
+  return '<div class="submit">' + (TEST_MODE ? '<p class="testmark">先生用 確認モード(提出には使えません)</p>' : '') +
+    `<div class="shead"><div><span class="tag">${KADAI.season}</span><h2>${KADAI.title}</h2><p>科目 ${KADAI.subjectName}　期間 ${mdOf(KADAI.start, 1)}〜${mdOf(KADAI.end, 1)}</p></div>` +
+    `<div class="big">完了<b>${doneCount()}</b><small>/${N_ROUNDS}</small></div></div>` +
+    `<div class="scal">${cal}</div><ol class="slist">${rs}</ol>` +
+    `<p class="snote">スタンプ ${stamps}個　この画面を開いた日時 ${now.getFullYear()}/${now.getMonth() + 1}/${now.getDate()} ${pad2(now.getHours())}:${pad2(now.getMinutes())}</p>` +
+    `<p class="snote reward">${REWARD}</p><button class="back" data-go="home">◀ もどる</button></div>`;
+}
+
+/* ============================================================
+ * 7. 画面の動き
+ * ============================================================ */
+const $ = s => document.querySelector(s);
+let view = 'home', checked = false, lastResult = null, finishInfo = null, active = 'answer';
+const raw = { answer: '', numerator: '', denominator: '' };   // 入力欄ごとの、入力された文字
+
+function show(v) {
+  view = v;
+  if (v === 'quiz') {
+    checked = false;
+    lastResult = null;
+    raw.answer = raw.numerator = raw.denominator = '';
+    active = current().q.m === 'f' ? 'numerator' : 'answer';
+  }
+  $('#app').innerHTML = v === 'home' ? homeHTML() : v === 'quiz' ? quizHTML() : v === 'finish' ? finishHTML(finishInfo) : submitHTML();
+  document.body.className = 'v-' + v;
+  if (v === 'quiz') { drawFields(); updateAction(); }
+  if (typeof window !== 'undefined' && window.scrollTo) window.scrollTo(0, 0);
+}
+function drawFields() {
+  ['answer', 'numerator', 'denominator'].forEach(id => {
+    const e = $('#' + id);
+    if (!e) return;
+    e.innerHTML = raw[id] ? `<span class="math">${visual(raw[id])}</span>` : '';
+    if (e.classList) e.classList.toggle('on', id === active);
+  });
+  const h = $('#fractionHint');
+  if (h) h.textContent = active === 'denominator' ? '分母を入力中(分子をタップすると分子に入力)' : '分子を入力中(分母をタップすると分母に入力)';
+}
+function filled() {
+  const q = current().q;
+  return q.m === 'f' ? raw.numerator && raw.denominator : raw.answer;
+}
+function updateAction() { $('#action').disabled = !checked && !filled(); }
+// キーを押したとき(毎日3分数学と同じ動き。「上付き」は1回目で上付きを始め、2回目で終える)
+function keyPress(v) {
+  if (checked) return;
+  const r = raw[active];
+  if (v === '⌫') raw[active] = r.endsWith('^{') ? r.slice(0, -2) : r.slice(0, -1);
+  else if (v === 'クリア') raw[active] = '';
+  else if (v === '上付き') {
+    const open = (r.match(/\^\{/g) || []).length > (r.match(/\}/g) || []).length;
+    raw[active] = r + (open ? '}' : '^{');
+  }
+  else raw[active] = r + v;
+  drawFields();
+  updateAction();
+}
+function doCheck() {
+  const q = current().q;
+  lastResult = answer(q.m === 'f' ? { num: raw.numerator, den: raw.denominator } : { answer: raw.answer });
+  checked = true;
+  const fb = $('#feedback'), ok = lastResult.ok;
+  fb.className = 'feedback ' + (ok ? 'ok' : 'ng');
+  fb.innerHTML = (ok ? '✓ 正解です' : 'もう一歩。正解は ' + answerHTML(q.x)) + kaiHTML(q) +
+    (ok ? '' : '<p class="retrynote">解説を読んだら、下のボタンで同じ型の別の問題を解きます。</p>');
+  $('#action').textContent = ok ? (lastResult.last ? '完了！' : '次の問題') : '同じ型の別の問題で解き直す';
+  $('#action').disabled = false;
+  if (fb.scrollIntoView) fb.scrollIntoView({ block: 'nearest' });
+}
+function onAction() {
+  if (!checked) return doCheck();
+  if (lastResult.ok) {
+    const res = nextQuestion();
+    if (res) { finishInfo = res; show('finish'); } else show('quiz');
+  } else { retrySame(); show('quiz'); }
+}
+function onClick(e) {
+  const b = e.target.closest && e.target.closest('[data-key],[data-go],[data-round],[data-field]');
+  if (!b || b.disabled) return;
+  const ds = b.dataset;
+  if (ds.key !== undefined) keyPress(ds.key);
+  else if (ds.field) { if (!checked) { active = ds.field; drawFields(); } }
+  else if (ds.round) { if (beginRound(Number(ds.round))) show('quiz'); }
+  else if (ds.go === 'action') onAction();
+  else if (ds.go === 'reset') {
+    if (TEST_MODE && confirm('確認モードの記録を消します(本番の記録は変わりません)。')) { P = blankState(); save(); show('home'); }
+  }
+  else show(ds.go);
+}
+function startUI() {
+  document.body.insertAdjacentHTML('afterbegin', '<main id="app"></main>');
+  $('#app').addEventListener('click', onClick);
+  show('home');
+}
+// テストでは KK_NO_UI を置いて、画面を作らずに読みこむ
+if (typeof document !== 'undefined' && typeof KK_NO_UI === 'undefined') startUI();
