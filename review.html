@@ -1,0 +1,48 @@
+<!doctype html>
+<!-- 先生用の確認ページ: 課題の全問題の問題文・正解・解説・別解を並べる。生徒には見せないので、どこからもリンクしない -->
+<!-- 開き方: review.html?k=2026-fuyu/suu2(k を書かなければ 2026-fuyu/suu2) -->
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>先生用 確認ページ(長期休業課題)</title>
+<link rel="stylesheet" href="common/katex/katex.min.css"><script src="common/katex/katex.min.js"></script>
+<link rel="stylesheet" href="common/kadai.css">
+<style>
+body{background:#fff}
+main{max-width:1100px}
+h2{margin:28px 0 4px;padding-top:10px;border-top:3px solid #0e7490}
+h3{margin:14px 0 4px;font-size:15px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+td,th{border:1px solid #e2e8f0;padding:6px 8px;vertical-align:top;text-align:left}
+th{background:#f8fafc;font-size:12px}
+td.q{min-width:200px}
+.kai{margin:0;padding:0}
+.keyline{font-size:12px;color:#475569}
+</style>
+</head><body><main id="review"><p>読みこみ中…</p></main>
+<script>var KK_NO_UI = true;   // kadai.js の画面は作らない(問題の一覧だけを使う)</script>
+<script src="common/judge.js"></script>
+<script src="common/figs.js"></script>
+<script>
+// 課題の data.js を読んでから、kadai.js(問題の形を作る)を読む
+(function () {
+  var k = new URLSearchParams(location.search).get('k') || '2026-fuyu/suu2';
+  if (!/^[0-9a-z-]+\/[0-9a-zA-Z]+$/.test(k)) { document.getElementById('review').textContent = 'k の書き方がちがいます'; return; }
+  var add = function (src, next) { var s = document.createElement('script'); s.src = src; s.onload = next; s.onerror = function () { document.getElementById('review').textContent = src + ' を読めませんでした'; }; document.body.appendChild(s); };
+  add(k + '-data.js', function () { add('common/kadai.js', render); });
+})();
+function render() {
+  var h = '<h1>先生用 確認ページ: ' + KADAI.season + ' ' + KADAI.title + '</h1><p class="note">全' + N_ROUNDS + '回・各回5つの型・各型の数値違い。生徒には見せないページです。保存名 ' + KADAI.storage + '。期間 ' + KADAI.start + ' 〜 ' + KADAI.end + '。</p>';
+  ROUNDS.forEach(function (r, i) {
+    h += '<h2>第' + (i + 1) + '回 ' + nameHTML(r.name) + '</h2><p class="use">▶ ' + mathHTML(r.use) + '</p><p class="keyline">専用キー: ' + (r.keys.length ? r.keys.join(' ') : '(数字だけ)') + '</p>';
+    r.types.forEach(function (t, j) {
+      h += '<h3>型' + (j + 1) + ' ' + mathHTML(t.name) + '</h3><table><tr><th>#</th><th>問題・指示</th><th>正解</th><th>解説・別解</th></tr>';
+      BANK[i][j].forEach(function (q, n) {
+        h += '<tr><td>' + (n + 1) + '</td><td class="q">' + questionHTML(q.q) + figHTML(q) + '<div class="instruction">' + instructionHTML(q.i) + '</div></td><td>' + answerHTML(q.x) +
+          (q.m === 'n' && q.a.length > 1 ? '<div class="note">別の書き方: ' + q.a.slice(1).map(function (a) { return answerHTML(a); }).join('、') + '</div>' : '') +
+          (q.m === 'f' && q.f.length > 1 ? '<div class="note">別の書き方: ' + q.f.slice(1).map(function (p) { return answerHTML(p.join('/')); }).join('、') + '</div>' : '') + '</td><td>' + kaiHTML(q) + '</td></tr>';
+      });
+      h += '</table>';
+    });
+  });
+  document.getElementById('review').innerHTML = h;
+}
+</script>
+</body></html>
