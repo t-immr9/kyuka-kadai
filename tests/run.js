@@ -1,11 +1,17 @@
-// 長期休業課題の自動テスト。実行: node tests/run.js(このフォルダの外のものは使わない。daily-math は読むだけ)
+// 長期休業課題の自動テスト。実行: node tests/run.js(このフォルダの外のものは使わない。daily-math・math-rpg は読むだけ)
 // 1つでも失敗すると、最後に「失敗」と出て終了コード 1 になる。
 'use strict';
 const vm = require('vm'), fs = require('fs'), path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 const DAILY = path.join(ROOT, '..', 'daily-math');            // 毎日3分数学(読むだけ)
+const RPG = path.join(ROOT, '..', 'math-rpg');                // すうがくRPG・すうがくペット(読むだけ)
 const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+// すうがくRPG・すうがくペットへのリンク。ただのリンク(data-… がないので、押しても課題の記録を書かない)で、target がない(同じタブで開く)
+const GAME_LINKS = '<a href="https://t-immr9.github.io/math-rpg/">すうがくRPG</a><a href="https://t-immr9.github.io/math-rpg/pet.html">すうがくペット</a>';
+const sameLinks = h => h.startsWith(`<div class="gbtns">${GAME_LINKS}</div>`);
+const hasGiftLine = h => h.includes('<p class="gift">🎁 課題を進めると、すうがくRPG・すうがくペットでごほうびがもらえます(成績には関係ありません)' +
+  `<span class="glinks">${GAME_LINKS}</span></p>`);
 // テストする課題(課題を足したら、ここに1行足す)
 const KADAIS = [
   { dir: '2026-fuyu', id: 'suu2', list: '2026-fuyu/suu2-問題一覧案.md', storage: 'kyukaKadai_2026fuyu_suu2', start: '2026-12-21', end: '2027-01-07' },
@@ -908,6 +914,7 @@ for (const K of KADAIS) {
   ok('12/20: 第1回は期間の前', app.run('roundStatus(1)') === 'before');
   ok('12/20: 第1回を始められない', app.run('beginRound(1)') === false);
   ok('12/20: 「12/21から始まります」と出る', app.run('homeHTML()').includes('12/21から始まります'));
+  ok('12/20: はじめの画面に、ごほうびの案内の1行とリンク', hasGiftLine(app.run('homeHTML()')));
   ok('12/20: 記録を書かない', !(K.storage in store));
   ok('12/20: ?day= は確認モードでなければ効かない', at([2026, 12, 20, 23, 59, 59], { search: '?day=2026-12-25' }).run('roundStatus(1)') === 'before');
 
@@ -922,6 +929,16 @@ for (const K of KADAIS) {
   ok('12/21: スタンプは 12/21 の1個', JSON.stringify(p.stamps) === '["2026-12-21"]');
   ok('12/21: 第2回は明日から', app.run('roundStatus(2)') === 'tomorrow' && app.run('beginRound(2)') === false);
   ok('12/21: 完了 1/10', app.run('doneCount()') === 1 && app.run('homeHTML()').includes('完了 <b>1</b>/10'));
+  let fin = app.run(`finishHTML(${JSON.stringify(res)})`);
+  ok('12/21: 完了の画面に「ごほうびを受け取る」の枠', fin.includes('<div class="giftbox"><h3>🎁 ごほうびを受け取る</h3>'));
+  ok('12/21: 枠のボタンは すうがくRPG・すうがくペット の2つ(ただのリンク・同じタブ)', sameLinks(fin.slice(fin.indexOf('<div class="gbtns">'))));
+  ok('12/21: 枠に「同じアプリで開かないと届かない」の注意(Edge・Chrome)', fin.includes('課題と同じアプリ(Edge なら Edge、Chrome なら Chrome)で開かないと、ごほうびは届きません。'));
+  ok('12/21: Safari は書かない(授業用スライドが開けないため、Safari は使わない)', !/Safari/.test(fin + app.run('homeHTML()') + app.run('submitHTML()')));
+  ok('12/21: 1回目では「限定の品」は出ない', !fin.includes('限定の品'));
+  ok('本番: 枠に確認モードの注意は出ない', !fin.includes('確認モードの記録は'));
+  const snap = JSON.stringify(store);
+  app.run('homeHTML(); submitHTML();'); app.run(`finishHTML(${JSON.stringify(res)})`);
+  ok('画面を作っても、課題の記録は書かない', JSON.stringify(store) === snap);
   // 同じ日の解き直し: スタンプも完了日時も変わらない
   const at1 = p.rounds[1].at;
   app = at([2026, 12, 21, 18, 30, 0]);
@@ -929,6 +946,7 @@ for (const K of KADAIS) {
   p = P_(app);
   ok('12/21: 解き直しはスタンプが増えない', res && res.replay && !res.stamp && p.stamps.length === 1);
   ok('12/21: 解き直しで完了日時は変わらない', p.rounds[1].at === at1);
+  ok('12/21: 解き直しの完了では、ごほうびの枠を出さない', !app.run(`finishHTML(${JSON.stringify(res)})`).includes('giftbox'));
 
   // 12/22: 第2回(途中でやめて、続きから)
   app = at([2026, 12, 22, 10, 0, 0]);
@@ -970,6 +988,8 @@ for (const K of KADAIS) {
   ok('1/8: スタンプは押さない', res && !res.stamp && !res.inPeriod && !p.stamps.includes('2027-01-08'));
   ok('1/8: 完了日時は「期間後」として残す', p.rounds[10] && p.rounds[10].done && p.rounds[10].inPeriod === false);
   ok('1/8: 「完了 ○/10」には数えない', app.run('doneCount()') === 9);
+  fin = app.run(`finishHTML(${JSON.stringify(res)})`);
+  ok('1/8: 期間のあとの完了では、ごほうびの枠も「限定の品」も出さない(10回目でも)', !fin.includes('giftbox') && !fin.includes('限定の品') && !fin.includes('math-rpg'));
   ok('1/8: 提出用の画面に「期間後」と出る', app.run('submitHTML()').includes('期間後'));
   ok('スタンプは1日1個・期間の中だけ', p.stamps.length === new Set(p.stamps).size && p.stamps.every(d => d >= K.start && d <= K.end) && p.stamps.length === 9);
 
@@ -1003,6 +1023,17 @@ for (const K of KADAIS) {
   tapp.run('P = blankState(); save();');
   ok('確認モードの記録を消しても、本番の記録はそのまま', store[K.storage] === prodBefore && JSON.parse(store[K.storage + '_test']).stamps.length === 0);
 
+  // 確認モードで期間の中の日(12/26)に10回すべて完了: 10回目だけ「限定の品」。ごほうびのボタンを出しても本番の記録は変わらない
+  tapp = at([2026, 12, 14, 9, 0, 0], { search: '?test=1&day=2026-12-26' });
+  const fins = [];
+  for (let n = 1; n <= 10; n++) { const r = solve(tapp, n, false); fins.push(r ? tapp.run(`finishHTML(${JSON.stringify(r)})`) : ''); }
+  ok('確認モード(期間の中の日): どの回の完了でも、ごほうびの枠とボタン2つが出る', fins.every(h => h.includes('giftbox') && sameLinks(h.slice(h.indexOf('<div class="gbtns">')))));
+  ok('確認モード: 枠に「確認モードの記録は RPG・ペットには届きません」', fins.every(h => h.includes('(確認モードの記録は RPG・ペットには届きません)')));
+  ok('9回目までは「限定の品」は出ない', fins.slice(0, 9).every(h => !h.includes('限定の品')));
+  ok('10回目(期間の中で 10/10)に「❄ 10回すべて完了したので、冬限定の品がもらえます。」', fins[9].includes('<p class="gall">❄ 10回すべて完了したので、冬限定の品がもらえます。</p>'));
+  ok('確認モード: ごほうびのボタンを出しても、本番の記録は1文字も変わらない', store[K.storage] === prodBefore);
+  tapp.run('P = blankState(); save();');
+
   // こわれた記録: 消さずに取っておき、はじめからにする
   const bad = { [K.storage]: '{こわれた' };
   const bapp = load(K, { store: bad, date: [2026, 12, 21] });
@@ -1020,7 +1051,11 @@ for (const K of KADAIS) {
   ok('提出用の画面: 画面を開いた日時', sub.includes('この画面を開いた日時 2027/1/8 09:00'));
   ok('提出用の画面: 「ゲームのごほうびは成績に関係ありません」', sub.includes('ゲームのごほうびは成績に関係ありません'));
   ok('提出用の画面: 名前の入力欄がない', !/<input|<textarea|名前/.test(sub));
-  ok('はじめの画面: 「ゲームのごほうびは成績に関係ありません」', sp.run('homeHTML()').includes('ゲームのごほうびは成績に関係ありません'));
+  ok('提出用の画面: すうがくRPG・ペットへのリンクと、ごほうびの案内・枠を出さない', !/<a |math-rpg|giftbox|class="gift"|ごほうびがもらえます|ごほうびを受け取る|限定の品/.test(sub));
+  const home = sp.run('homeHTML()');
+  ok('はじめの画面: ごほうびの案内の1行(成績には関係ありません)とリンク', hasGiftLine(home));
+  ok('はじめの画面: 下の「ゲームのごほうびは成績に関係ありません。」は出さない(上の1行と同じ内容のため)', !home.includes('ゲームのごほうびは成績に関係ありません'));
+  ok('はじめの画面: 期間中も案内の1行が出る', hasGiftLine(at([2026, 12, 23, 9, 0, 0]).run('homeHTML()')));
   // 画面を作っても止まらない(期間の前・中・後、確認モード、問題・完了・提出の画面)
   [[[2026, 12, 20], ''], [[2026, 12, 23], ''], [[2027, 1, 9], ''], [[2026, 12, 1], '?test=1']].forEach(([d, s]) => {
     let fine = true;
@@ -1034,6 +1069,47 @@ for (const K of KADAIS) {
     } catch (e) { fine = false; console.log(e); }
     ok(`画面: ${d.join('/')} ${s} で止まらない`, fine);
   });
+}
+
+/* ============================================================
+ * すうがくRPG・すうがくペット(math-rpg)が読む記録
+ *   math-rpg の読み取り(engine.js の MathRPG.kyuka.read。RPG・ペット共通)に、3科目の本番と確認モード(_test)・
+ *   取っておき(_broken)の記録を渡して、本番だけを読み、記録を1文字も変えないことを確かめる。math-rpg は読むだけ。
+ * ============================================================ */
+group('すうがくRPG・すうがくペットが読む記録');
+if (!fs.existsSync(path.join(RPG, 'engine.js'))) ok('math-rpg のフォルダがある(隣のフォルダ)', false, RPG);
+else {
+  const rctx = vm.createContext({ console });
+  vm.runInContext(fs.readFileSync(path.join(RPG, 'engine.js'), 'utf8'), rctx, { filename: 'math-rpg/engine.js' });
+  const kyuka = rctx.MathRPG && rctx.MathRPG.kyuka;
+  ok('math-rpg の読み取り(MathRPG.kyuka.read)が見つかる', !!(kyuka && kyuka.read));
+  if (kyuka && kyuka.read) {
+    // 3科目とも、本番は第1回だけ(12/21)、確認モードは10回すべて完了した記録を作る(アプリで解いて作る)
+    const st = {};
+    KADAIS.forEach(K => {
+      const a = load(K, { store: st, date: [2026, 12, 21, 9, 0, 0] });
+      a.run('beginRound(1)');
+      for (let g = 0; g < 10 && !a.json(`(() => { answer(${JSON.stringify(a.json(`(q => q.m === 'f' ? { num: q.f[0][0], den: q.f[0][1] } : { answer: q.a[0] })(current().q)`))}); return nextQuestion(); })()`); g++);
+      const t = load(K, { store: st, date: [2026, 12, 14, 9, 0, 0], search: '?test=1&day=2026-12-25' });
+      for (let n = 1; n <= 10; n++) {
+        t.run(`beginRound(${n})`);
+        for (let g = 0; g < 10 && !t.json(`(() => { answer(${JSON.stringify(t.json(`(q => q.m === 'f' ? { num: q.f[0][0], den: q.f[0][1] } : { answer: q.a[0] })(current().q)`))}); return nextQuestion(); })()`); g++);
+      }
+      st[K.storage + '_broken'] = '{こわれた';
+    });
+    ok('見本の記録: 本番は 1/10、確認モードは 10/10', KADAIS.every(K => Object.keys(JSON.parse(st[K.storage]).rounds).length === 1 && Object.keys(JSON.parse(st[K.storage + '_test']).rounds).length === 10));
+    // ブラウザの保存場所と同じ形(length・key・getItem)。書きこみ・削除があれば数える
+    let writes = 0;
+    const keys = Object.keys(st), snap = JSON.stringify(st);
+    const storage = { get length() { return keys.length; }, key: i => keys[i], getItem: k => k in st ? st[k] : null,
+      setItem: () => { writes++; }, removeItem: () => { writes++; }, clear: () => { writes++; } };
+    const recs = JSON.parse(JSON.stringify(kyuka.read(storage)));
+    ok('RPG・ペットは、3科目の本番の記録だけを読む(_test・_broken は読まない)', recs.map(r => r.key).sort().join() === KADAIS.map(K => K.storage).sort().join(), recs.map(r => r.key).join());
+    ok('RPG・ペットが数える回は、本番の第1回だけ(確認モードの10回は届かない)', recs.every(r => r.rounds.join() === '1' && r.total === 10 && r.kadai === '2026fuyu' && r.season === 'fuyu'));
+    ok('科目ごとに読める(数学Ⅱのコースは数学Ⅱの課題だけ)', KADAIS.every(K => { const x = kyuka.read(storage, K.id); return x.length === 1 && x[0].key === K.storage; }));
+    ok('RPG・ペットは課題の記録を書きかえない(書きこみ 0回、中身も同じ)', writes === 0 && JSON.stringify(st) === snap);
+    ok('確認モードの保存名は、RPG・ペットが読む名前の形に合わない', KADAIS.every(K => kyuka.RE.test(K.storage) && !kyuka.RE.test(K.storage + '_test')));
+  }
 }
 
 /* ============================================================
