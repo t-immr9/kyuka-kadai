@@ -20,8 +20,13 @@ const ROUNDS = KADAI.rounds;
 const N_ROUNDS = ROUNDS.length;
 const N_TYPES = 5;
 const DIGIT_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '−', '0', '⌫'];
-const REWARD = 'ゲームのごほうびは成績に関係ありません。';
+const REWARD = 'ゲームのごほうびは成績に関係ありません。';   // 提出用の画面に出す
 const WEEK = '日月火水木金土';
+// すうがくRPG・すうがくペット(math-rpg)。課題の記録(本番の保存名だけ)を読んで、ごほうびを渡す。課題の記録は書きかえない。
+// 同じタブで開く(新しいタブにすると、Teams などのアプリの中のブラウザでは、記録の場所が別のブラウザで開くことがあるため)
+const GAMES = [['すうがくRPG', 'https://t-immr9.github.io/math-rpg/'], ['すうがくペット', 'https://t-immr9.github.io/math-rpg/pet.html']];
+// 休みの名前(KADAI.kadai の末尾)→ 限定の品の季節と印(math-rpg の KYUKA_SEASONS と同じ印)
+const GIFT_SEASON = { fuyu: ['冬', '❄'], haru: ['春', '🌸'], natsu: ['夏', '🌻'] };
 
 /* ============================================================
  * 2. 日付(端末の時計で決める)
@@ -205,7 +210,9 @@ function testBar() {
 function homeHTML() {
   const d = today(), cur = P.work.cur;
   let h = testBar() + `<header><span class="tag">${KADAI.season}・${KADAI.subjectName}</span><h1>${KADAI.title}</h1>` +
-    `<p class="period">期間 ${mdOf(KADAI.start, 1)}〜${mdOf(KADAI.end, 1)}。1日1回、全問正解でスタンプ1個。</p></header>`;
+    `<p class="period">期間 ${mdOf(KADAI.start, 1)}〜${mdOf(KADAI.end, 1)}。1日1回、全問正解でスタンプ1個。</p></header>` +
+    '<p class="gift">🎁 課題を進めると、すうがくRPG・すうがくペットでごほうびがもらえます(成績には関係ありません)' +
+    `<span class="glinks">${gameLinks()}</span></p>`;
   if (d < KADAI.start) h += `<p class="notice">${mdOf(KADAI.start)}から始まります${TEST_MODE ? '(確認モードでは解けます)' : ''}</p>`;
   else if (d > KADAI.end) h += '<p class="notice">課題の期間は終わりました。解き直しはできますが、スタンプは押せません。</p>';
   h += `<p class="count">完了 <b>${doneCount()}</b>/${N_ROUNDS}</p><ol class="rounds">`;
@@ -221,7 +228,20 @@ function homeHTML() {
     h += `<li class="${st}"><button data-round="${n}"${can ? '' : ' disabled'}><span class="no">第${n}回</span><span class="nm">${nameHTML(r.name)}</span><span class="st">${label}</span></button></li>`;
   });
   return h + '</ol><button class="action" data-go="submit">提出用の画面</button>' +
-    `<p class="note reward">${REWARD}</p><p class="note">記録はこの端末・このブラウザに保存されます。</p>`;
+    '<p class="note">記録はこの端末・このブラウザに保存されます。</p>';
+}
+// すうがくRPG・すうがくペットへのリンク(ただのリンク。押しても課題の記録は書かない。同じタブで開く)
+const gameLinks = () => GAMES.map(([nm, url]) => `<a href="${url}">${nm}</a>`).join('');
+// 完了の画面の「ごほうびを受け取る」の枠。ごほうびの対象になる完了(期間の中で、はじめて完了した回)のときだけ出す
+// (すうがくRPG・ペットは、期間の中で完了した回だけを数える。解き直し・期間の前やあとの完了では新しいごほうびはない)
+function giftBoxHTML(f) {
+  if (f.replay || !f.inPeriod) return '';
+  const se = GIFT_SEASON[(/(fuyu|haru|natsu)$/.exec(KADAI.kadai) || [])[1]] || ['休み', '🎁'];
+  return '<div class="giftbox"><h3>🎁 ごほうびを受け取る</h3>' +
+    (doneCount() === N_ROUNDS ? `<p class="gall">${se[1]} ${N_ROUNDS}回すべて完了したので、${se[0]}限定の品がもらえます。</p>` : '') +
+    `<div class="gbtns">${gameLinks()}</div>` +
+    '<p class="gnote">課題と同じアプリ(Edge なら Edge、Chrome なら Chrome)で開かないと、ごほうびは届きません。</p>' +
+    (TEST_MODE ? '<p class="gnote test">(確認モードの記録は RPG・ペットには届きません)</p>' : '') + '</div>';
 }
 function keyLayout(keys) {
   const fn = keys.filter(v => !DIGIT_KEYS.includes(v));
@@ -259,7 +279,7 @@ function finishHTML(f) {
   let nx = '';
   if (!f.replay && all) nx = '<p><b>10回すべて完了しました！</b> 提出用の画面をスクリーンショットして提出しましょう。</p>';
   else if (!f.replay && next && !TEST_MODE) nx = `<p>第${next}回は、明日から解けます。</p>`;
-  return testBar() + `<div class="finish"><div class="stamp">${f.stamp ? '⭐' : '✓'}</div><h2>第${f.n}回 完了！</h2><p>${msg}</p>${nx}` +
+  return testBar() + `<div class="finish"><div class="stamp">${f.stamp ? '⭐' : '✓'}</div><h2>第${f.n}回 完了！</h2><p>${msg}</p>${nx}${giftBoxHTML(f)}` +
     `<p class="count">完了 <b>${doneCount()}</b>/${N_ROUNDS}</p><button class="action" data-go="submit">提出用の画面</button>` +
     '<button class="action sub" data-go="home">はじめの画面へ</button></div>';
 }
