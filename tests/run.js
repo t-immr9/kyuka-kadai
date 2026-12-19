@@ -1080,7 +1080,7 @@ for (const K of KADAIS) {
   const TABLET_PC_VIEW = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.4402.56';   // Android タブレットの Edge(パソコン用の表示。先生の試作の結果)
   // コーナーの部分だけ(いちばん上なら見出し <header> の前まで、下なら「提出用の画面」ボタンの前まで)
   const corner = h => {
-    const i = h.indexOf('<details class="remind"');
+    const i = h.indexOf('<details class="remind');   // いちばん上は class="remind first"
     if (i < 0) return '';
     const ends = ['<header>', '<button class="action" data-go="submit">'].map(s => h.indexOf(s, i)).filter(j => j > i);
     return h.slice(i, Math.min(...ends));
