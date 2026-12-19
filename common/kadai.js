@@ -209,7 +209,7 @@ function testBar() {
 }
 function homeHTML() {
   const d = today(), cur = P.work.cur;
-  let h = testBar() + `<header><span class="tag">${KADAI.season}・${KADAI.subjectName}</span><h1>${KADAI.title}</h1>` +
+  let h = testBar() + remindHTML('top') + `<header><span class="tag">${KADAI.season}・${KADAI.subjectName}</span><h1>${KADAI.title}</h1>` +
     `<p class="period">期間 ${mdOf(KADAI.start, 1)}〜${mdOf(KADAI.end, 1)}。1日1回、全問正解でスタンプ1個。</p></header>` +
     '<p class="gift">🎁 課題を進めると、すうがくRPG・すうがくペットでごほうびがもらえます(成績には関係ありません)' +
     `<span class="glinks">${gameLinks()}</span></p>`;
@@ -227,7 +227,7 @@ function homeHTML() {
     const can = st === 'open' || st === 'done';
     h += `<li class="${st}"><button data-round="${n}"${can ? '' : ' disabled'}><span class="no">第${n}回</span><span class="nm">${nameHTML(r.name)}</span><span class="st">${label}</span></button></li>`;
   });
-  return h + '</ol>' + remindHTML() + '<button class="action" data-go="submit">提出用の画面</button>' +
+  return h + '</ol>' + remindHTML('bottom') + '<button class="action" data-go="submit">提出用の画面</button>' +
     '<p class="note">記録はこの端末・このブラウザに保存されます。</p>';
 }
 // すうがくRPG・すうがくペットへのリンク(ただのリンク。押しても課題の記録は書かない。同じタブで開く)
@@ -269,10 +269,15 @@ function remindPlan(time) {
   if (start > KADAI.end) return { hh, mm, time: tm, over: true };
   return { hh, mm, time: tm, start, end: KADAI.end, count: dayDiff(start, KADAI.end) + 1 };
 }
-function remindHTML() {
-  const all = Object.keys(P.rounds).filter(k => P.rounds[k] && P.rounds[k].done).length >= N_ROUNDS;
-  if (today() > KADAI.end || all) return '';
-  return `<details class="remind" id="remind"><summary>⏰ わすれないように する</summary><div id="remindBody">${remindBodyHTML()}</div></details>`;
+// 出す場所(where): 'top' = はじめの画面のいちばん上(確認モードの帯の下)、'bottom' = 回の一覧と「提出用の画面」ボタンのあいだ。
+// まだ1回も完了していない(期間の前もふくむ)ときは 'top' に開いた状態で、1回以上完了したあとは 'bottom' に閉じた見出しで出す。
+// 完了した回の数は、課題の記録(P.rounds)を読むだけ(何も保存しない)
+function remindHTML(where) {
+  const done = Object.keys(P.rounds).filter(k => P.rounds[k] && P.rounds[k].done).length;
+  if (today() > KADAI.end || done >= N_ROUNDS) return '';
+  const first = done === 0;
+  if ((where === 'top') !== first) return '';
+  return `<details class="remind${first ? ' first' : ''}" id="remind"${first ? ' open' : ''}><summary>⏰ わすれないように する</summary><div id="remindBody">${remindBodyHTML()}</div></details>`;
 }
 function remindBodyHTML() {
   const p = remindPlan(RM.time), other = !!RM.time && !REMIND_TIMES.includes(RM.time);

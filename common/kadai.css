@@ -46,6 +46,7 @@ h1{margin:8px 0 4px;font-size:22px}
 .remind{background:#fff;border:1px solid #bae6fd;border-radius:13px;padding:4px 12px;margin:12px 0 0}
 .remind>summary{font-weight:900;font-size:15px;color:#075985;padding:8px 0;cursor:pointer}
 .remind[open]{padding-bottom:10px}
+.remind.first{margin:0 0 10px;border-width:2px}
 .rlead{font-size:13px;font-weight:700;color:#334155;margin:2px 0 8px}
 .rtimes{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
 .rtimes button{min-height:44px;border:2px solid #7dd3fc;border-radius:11px;background:#fff;font-weight:900;font-size:16px;color:#075985}
