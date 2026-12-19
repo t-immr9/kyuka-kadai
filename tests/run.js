@@ -1078,20 +1078,53 @@ for (const K of KADAIS) {
   const IPAD = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15';   // iPad(Mac と同じ名乗り。指でさわる画面)
   const PC = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0';
   const TABLET_PC_VIEW = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.4402.56';   // Android タブレットの Edge(パソコン用の表示。先生の試作の結果)
-  const corner = h => { const i = h.indexOf('<details class="remind"'); return i < 0 ? '' : h.slice(i, h.indexOf('<button class="action" data-go="submit">', i)); };
+  // コーナーの部分だけ(いちばん上なら見出し <header> の前まで、下なら「提出用の画面」ボタンの前まで)
+  const corner = h => {
+    const i = h.indexOf('<details class="remind"');
+    if (i < 0) return '';
+    const ends = ['<header>', '<button class="action" data-go="submit">'].map(s => h.indexOf(s, i)).filter(j => j > i);
+    return h.slice(i, Math.min(...ends));
+  };
   const ra = (d, o = {}) => load(K, Object.assign({ store: {}, date: d, ua: IPHONE }, o));
   let rh = ra([2026, 12, 20, 9, 0, 0]).run('homeHTML()');
-  ok('12/20(期間の前): コーナーが出る', rh.includes('<details class="remind" id="remind"><summary>⏰ わすれないように する</summary>'));
-  ok('コーナーは回の一覧と「提出用の画面」ボタンのあいだ', /<\/ol><details class="remind"[\s\S]*<\/details><button class="action" data-go="submit">/.test(rh));
-  ok('はじめは閉じている', !/<details class="remind"[^>]*\sopen/.test(rh));
+  // 出す場所: まだ1回も完了していない → いちばん上に開いて、1回以上完了 → 回の一覧と「提出用の画面」ボタンのあいだに閉じて
+  const TOP = '<details class="remind first" id="remind" open><summary>⏰ わすれないように する</summary>';
+  const BOTTOM = '</ol><details class="remind" id="remind"><summary>⏰ わすれないように する</summary>';
+  const placeOf = h => (h.match(/<details class="remind/g) || []).length !== 1 ? 'count' : h.startsWith(TOP) ? 'top' : h.includes(BOTTOM) && /<\/details><button class="action" data-go="submit">/.test(h) ? 'bottom' : 'other';
+  ok('12/20(期間の前・1回も完了していない): いちばん上に、開いた状態で出る', placeOf(rh) === 'top');
+  ok('1回も完了していない: 回の一覧の下には出さない(1つだけ)', !rh.includes(BOTTOM) && (rh.match(/id="remind"/g) || []).length === 1);
+  ok('いちばん上のコーナーは、題名(header)より前', rh.indexOf('id="remind"') < rh.indexOf('<header>'));
   ok('いちばん上に「何時にやるかを自分で決めて、自分のスマホに設定しよう」', rh.includes('<summary>⏰ わすれないように する</summary><div id="remindBody"><p class="rlead">何時にやるかを自分で決めて、自分のスマホに設定しよう</p>'));
   ok('「かんたん」のタブ・「カレンダーに入れる」・「Googleカレンダーに追加」は出さない', !/かんたん|カレンダーに入れる|Googleカレンダーに追加|data-rtab/.test(rh));
   ok('時刻のボタンは 7:00・17:00・20:00・21:00 の4つと「ほかの時刻」', ['7:00', '17:00', '20:00', '21:00'].every(t => rh.includes(`data-rt="${t}"`)) &&
     (rh.match(/data-rt=/g) || []).length === 4 && rh.includes('ほかの時刻 <input type="time" id="remindOther"'));
   ok('はじめは時刻を選んでいない・「まず、やる時刻を選ぼう」', !/data-rt="[^"]+" class="on"/.test(rh) && rh.includes('⬆ まず、やる時刻を選ぼう'));
-  ok('期間の中(12/23)にも出る', ra([2026, 12, 23, 9, 0, 0]).run('homeHTML()').includes('id="remind"'));
-  ok('期間の最後の日(1/7 23:00)にも出る', ra([2027, 1, 7, 23, 0, 0]).run('homeHTML()').includes('id="remind"'));
-  ok('期間のあと(1/8)は出さない', !ra([2027, 1, 8, 0, 0, 0]).run('homeHTML()').includes('id="remind"'));
+  ok('期間の中(12/23)・1回も完了していない: いちばん上に開いて出る', placeOf(ra([2026, 12, 23, 9, 0, 0]).run('homeHTML()')) === 'top');
+  ok('期間の最後の日(1/7 23:00)・1回も完了していない: いちばん上に開いて出る', placeOf(ra([2027, 1, 7, 23, 0, 0]).run('homeHTML()')) === 'top');
+  ok('期間のあと(1/8)は出さない(1回も完了していなくても)', !ra([2027, 1, 8, 0, 0, 0]).run('homeHTML()').includes('remind'));
+  {
+    // 記録を読むだけ: 第1回の途中(まだ完了していない)→ 上、第1回を完了 → 下、第2回の途中 → 下
+    const ps = {};
+    const a1 = load(K, { store: ps, date: [2026, 12, 21, 9, 0, 0], ua: IPHONE });
+    a1.run('beginRound(1)'); a1.json(`answer(${JSON.stringify(correctInput(a1))})`); a1.run('nextQuestion()');
+    let snapP = JSON.stringify(ps);
+    ok('第1回の途中(まだ1回も完了していない): いちばん上に開いて出る', placeOf(a1.run('homeHTML()')) === 'top');
+    ok('場所を決めても、課題の記録は1文字も変わらない(途中の記録)', JSON.stringify(ps) === snapP);
+    solve(a1, 1, false);
+    snapP = JSON.stringify(ps);
+    const h1 = a1.run('homeHTML()');
+    ok('第1回を完了したあと: 回の一覧と「提出用の画面」ボタンのあいだに、閉じた見出しで出る', placeOf(h1) === 'bottom' && !/<details class="remind[^>]*\sopen/.test(h1));
+    ok('第1回を完了したあと: いちばん上には出さない', !h1.startsWith('<details') && h1.indexOf('id="remind"') > h1.indexOf('<header>'));
+    ok('次の日(12/22)も下に閉じて出る', placeOf(load(K, { store: ps, date: [2026, 12, 22, 9, 0, 0], ua: IPHONE }).run('homeHTML()')) === 'bottom');
+    ok('場所を決めても、課題の記録は1文字も変わらない(完了した記録)', JSON.stringify(ps) === snapP);
+    ok('1回完了したあとも、期間のあと(1/8)は出さない', !load(K, { store: ps, date: [2027, 1, 8, 9, 0, 0] }).run('homeHTML()').includes('remind'));
+    // 確認モード: 帯(先生用)のすぐ下。1回完了したら下
+    const ta = load(K, { store: {}, date: [2026, 12, 14, 9, 0, 0], search: '?test=1&day=2026-12-23', ua: IPHONE });
+    const th = ta.run('homeHTML()');
+    ok('確認モード・1回も完了していない: 先生用の帯のすぐ下に開いて出る', th.startsWith('<div class="testbar">') && th.indexOf('</div>' + TOP) > 0 && th.indexOf('id="remind"') < th.indexOf('<header>'));
+    solve(ta, 1, false);
+    ok('確認モード・1回完了: 下に閉じて出る', ta.run('homeHTML()').includes(BOTTOM));
+  }
   ok('提出用の画面・完了の画面には出さない', !/remind|わすれないように/.test(sp.run('submitHTML()') + sp.run(`finishHTML(${JSON.stringify(res)})`)));
 
   // 始まり・終わり・日数の決め方
@@ -1142,7 +1175,7 @@ for (const K of KADAIS) {
   ok('Android の手順: 時計のアラーム・Googleタスク・Googleカレンダー', ['⏰ 時計のアラーム', '✅ Googleタスク', '📅 Googleカレンダーの予定'].every(s => rhh.includes(`<summary>${s}</summary>`)));
   ok('Android の手順: 3つとも終わりの日(1/7)が入る', (corner(rhh).match(/<b>1\/7<\/b>/g) || []).length >= 3);
   ok('Android で開いても iPhone に切りかえるボタンがある', rhh.includes('<button type="button" data-ros="ios">iPhone</button>'));
-  ok('Android の手順: 時刻入りの画面を開くボタンはない(手順だけ)', !/data-ros="and" class="on"[\s\S]*<a /.test(rhh) && !rhh.includes('rtip'));
+  ok('Android の手順: 時刻入りの画面を開くボタンはない(手順だけ)', !/<a[\s>]/.test(corner(rhh)) && !rhh.includes('rtip'));
   // iPad はタッチできる Mac の名乗り → iPhone。判定が「PC など」(PC・パソコン用の表示のタブレット・名乗りなし)は、はじめに選んでもらう
   ok('iPad(Mac と同じ名乗り・指でさわる画面)は iPhone の手順を先に出す', load(K, { store: {}, date: [2026, 12, 20], ua: IPAD, touch: 5 }).run('RM.os') === 'ios');
   [PC, TABLET_PC_VIEW, IPAD, ''].forEach(ua => {
@@ -1168,7 +1201,7 @@ for (const K of KADAIS) {
   // 10回すべて完了したら出さない(確認モードの期間の中の日で解く)
   const rta = load(K, { store: {}, date: [2026, 12, 14, 9, 0, 0], search: '?test=1&day=2026-12-26' });
   for (let n = 1; n <= 9; n++) solve(rta, n, false);
-  ok('9回完了: まだ出る', rta.run('homeHTML()').includes('id="remind"'));
+  ok('9回完了: まだ出る(下に閉じて)', placeOf(rta.run('homeHTML()')) === 'bottom');
   solve(rta, 10, false);
   ok('10回すべて完了: 出さない', !rta.run('homeHTML()').includes('id="remind"'));
 
