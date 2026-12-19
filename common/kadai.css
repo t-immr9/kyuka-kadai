@@ -42,6 +42,32 @@ h1{margin:8px 0 4px;font-size:22px}
 .gnote{font-size:12px;color:#9a3412;margin:8px 0 0;line-height:1.5;text-align:left}
 .gnote.test{color:#991b1b}
 
+/* わすれないように する(はじめの画面のコーナー) */
+.remind{background:#fff;border:1px solid #bae6fd;border-radius:13px;padding:4px 12px;margin:12px 0 0}
+.remind>summary{font-weight:900;font-size:15px;color:#075985;padding:8px 0;cursor:pointer}
+.remind[open]{padding-bottom:10px}
+.rlead{font-size:13px;font-weight:700;color:#334155;margin:2px 0 8px}
+.rtimes{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.rtimes button{min-height:44px;border:2px solid #7dd3fc;border-radius:11px;background:#fff;font-weight:900;font-size:16px;color:#075985}
+.rtimes button.on{background:#0369a1;border-color:#0369a1;color:#fff}
+.rother{display:flex;align-items:center;gap:8px;margin:8px 0 0;font-size:13px;font-weight:800;color:#334155}
+.rother input{font:700 16px system-ui;padding:5px 8px;border:2px solid #7dd3fc;border-radius:10px;background:#fff;color:#172033}
+.rother input.on{border-color:#0369a1;background:#e0f2fe}
+.rbig{margin:10px 0;padding:10px 12px;border-radius:12px;background:#fffbeb;border:2px solid #fbbf24;font-size:17px;font-weight:900;line-height:1.5;color:#172033}
+.rbig span{font-size:14px}
+.rbig b{font-size:30px;color:#b91c1c;vertical-align:-2px}
+.rbig.none{background:#f1f5f9;border-color:#cbd5e1;color:#475569;font-size:16px}
+.ros{display:flex;gap:6px;margin:8px 0}
+.ros button{flex:1;min-height:38px;border:1px solid #cbd5e1;border-radius:10px;background:#f1f5f9;font-weight:800;font-size:14px}
+.ros button.on{background:#334155;border-color:#334155;color:#fff}
+.ros{flex-wrap:wrap}
+.rask{flex-basis:100%;margin:0 0 2px;font-size:15px;font-weight:900;color:#b45309}
+.rtip{background:#f0f9ff;border-radius:10px;padding:8px 10px;font-size:13px;font-weight:700;color:#075985;margin:6px 0;line-height:1.6}
+.rsteps details{border-top:1px solid #e2e8f0;padding:2px 0}
+.rsteps summary{font-weight:800;font-size:15px;padding:7px 0;cursor:pointer}
+.rsteps ol{margin:2px 0 8px;padding-left:1.6em;font-size:14px;line-height:1.7}
+.rsteps b{color:#b91c1c}
+
 /* 先生用 確認モード */
 .testbar{background:#fef2f2;border:2px dashed #ef4444;color:#991b1b;border-radius:12px;padding:8px 10px;font-size:12px;line-height:1.6;margin-bottom:8px}
 .testbar button{margin-top:4px;border:0;border-radius:8px;background:#ef4444;color:#fff;font-weight:800;padding:5px 10px}

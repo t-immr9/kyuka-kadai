@@ -59,6 +59,7 @@ function load(k, opt = {}) {
     localStorage: { getItem: key => key in store ? store[key] : null, setItem: (key, v) => { store[key] = String(v); } },
     confirm: () => true
   };
+  if (opt.ua !== undefined) sb.navigator = { userAgent: opt.ua, maxTouchPoints: opt.touch || 0 };   // 端末の名乗り(わすれないように する: 手順を先に開く端末)
   if (!opt.ui) sb.KK_NO_UI = true;
   else sb.document = { querySelector: () => box(), createElement: () => box(), body: box() };
   if (opt.date) { const [y, mo, d, h = 12, mi = 0, s = 0] = opt.date; sb.Date = fixedDate(new Date(y, mo - 1, d, h, mi, s).getTime()); }
@@ -1069,6 +1070,133 @@ for (const K of KADAIS) {
     } catch (e) { fine = false; console.log(e); }
     ok(`画面: ${d.join('/')} ${s} で止まらない`, fine);
   });
+
+  /* ---- 8. わすれないように する(はじめの画面のコーナー) ---- */
+  group(`${name}: わすれないように する`);
+  const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1';
+  const ANDROID = 'Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+  const IPAD = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15';   // iPad(Mac と同じ名乗り。指でさわる画面)
+  const PC = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0';
+  const TABLET_PC_VIEW = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.4402.56';   // Android タブレットの Edge(パソコン用の表示。先生の試作の結果)
+  const corner = h => { const i = h.indexOf('<details class="remind"'); return i < 0 ? '' : h.slice(i, h.indexOf('<button class="action" data-go="submit">', i)); };
+  const ra = (d, o = {}) => load(K, Object.assign({ store: {}, date: d, ua: IPHONE }, o));
+  let rh = ra([2026, 12, 20, 9, 0, 0]).run('homeHTML()');
+  ok('12/20(期間の前): コーナーが出る', rh.includes('<details class="remind" id="remind"><summary>⏰ わすれないように する</summary>'));
+  ok('コーナーは回の一覧と「提出用の画面」ボタンのあいだ', /<\/ol><details class="remind"[\s\S]*<\/details><button class="action" data-go="submit">/.test(rh));
+  ok('はじめは閉じている', !/<details class="remind"[^>]*\sopen/.test(rh));
+  ok('いちばん上に「何時にやるかを自分で決めて、自分のスマホに設定しよう」', rh.includes('<summary>⏰ わすれないように する</summary><div id="remindBody"><p class="rlead">何時にやるかを自分で決めて、自分のスマホに設定しよう</p>'));
+  ok('「かんたん」のタブ・「カレンダーに入れる」・「Googleカレンダーに追加」は出さない', !/かんたん|カレンダーに入れる|Googleカレンダーに追加|data-rtab/.test(rh));
+  ok('時刻のボタンは 7:00・17:00・20:00・21:00 の4つと「ほかの時刻」', ['7:00', '17:00', '20:00', '21:00'].every(t => rh.includes(`data-rt="${t}"`)) &&
+    (rh.match(/data-rt=/g) || []).length === 4 && rh.includes('ほかの時刻 <input type="time" id="remindOther"'));
+  ok('はじめは時刻を選んでいない・「まず、やる時刻を選ぼう」', !/data-rt="[^"]+" class="on"/.test(rh) && rh.includes('⬆ まず、やる時刻を選ぼう'));
+  ok('期間の中(12/23)にも出る', ra([2026, 12, 23, 9, 0, 0]).run('homeHTML()').includes('id="remind"'));
+  ok('期間の最後の日(1/7 23:00)にも出る', ra([2027, 1, 7, 23, 0, 0]).run('homeHTML()').includes('id="remind"'));
+  ok('期間のあと(1/8)は出さない', !ra([2027, 1, 8, 0, 0, 0]).run('homeHTML()').includes('id="remind"'));
+  ok('提出用の画面・完了の画面には出さない', !/remind|わすれないように/.test(sp.run('submitHTML()') + sp.run(`finishHTML(${JSON.stringify(res)})`)));
+
+  // 始まり・終わり・日数の決め方
+  const rplan = (d, t, s) => ra(d, s ? { search: s } : {}).json(`remindPlan(${JSON.stringify(t)})`);
+  let rp = rplan([2026, 12, 20, 9, 0, 0], '20:00');
+  ok('12/20 に 20:00 → 始まり 12/21・終わり 1/7・18日', rp.start === '2026-12-21' && rp.end === '2027-01-07' && rp.count === 18, JSON.stringify(rp));
+  rp = rplan([2026, 12, 21, 6, 0, 0], '7:00');
+  ok('12/21 6:00 に 7:00 → 12/21 から', rp.start === '2026-12-21' && rp.count === 18, JSON.stringify(rp));
+  rp = rplan([2026, 12, 25, 19, 59, 0], '20:00');
+  ok('12/25 19:59 に 20:00 → 今日から', rp.start === '2026-12-25' && rp.count === 14, JSON.stringify(rp));
+  rp = rplan([2026, 12, 25, 20, 0, 0], '20:00');
+  ok('12/25 20:00 に 20:00(時刻になった)→ 明日から', rp.start === '2026-12-26' && rp.count === 13, JSON.stringify(rp));
+  rp = rplan([2026, 12, 31, 22, 0, 0], '21:00');
+  ok('12/31 22:00 に 21:00 → 1/1 から(年をまたぐ)', rp.start === '2027-01-01' && rp.count === 7, JSON.stringify(rp));
+  rp = rplan([2027, 1, 7, 20, 0, 0], '21:00');
+  ok('1/7 20:00 に 21:00 → 1/7 の1日', rp.start === '2027-01-07' && rp.count === 1, JSON.stringify(rp));
+  rp = rplan([2027, 1, 7, 21, 30, 0], '21:00');
+  ok('1/7 21:30 に 21:00 → 知らせる日がない', rp.over === true, JSON.stringify(rp));
+  rp = rplan([2026, 12, 14, 9, 0, 0], '20:00', '?test=1&day=2026-12-30');
+  ok('確認モード: ?day= の日付で決める', rp.start === '2026-12-30', JSON.stringify(rp));
+  ok('時刻でないものは選んでいない扱い', rplan([2026, 12, 20], '') === null && rplan([2026, 12, 20], 'abc') === null);
+
+  // 大きな表示と手順
+  const ra1 = ra([2026, 12, 20, 9, 0, 0]);
+  ra1.run("RM.time = '20:00'");
+  rh = ra1.run('homeHTML()');
+  ok('20:00 を選ぶ: そのボタンだけ選ばれた形', rh.includes('data-rt="20:00" class="on"') && (rh.match(/data-rt="[^"]+" class="on"/g) || []).length === 1);
+  ok('20:00 を選ぶ: 時刻と日付を大きく出す', rh.includes('<div class="rbig"><span>あなたの時刻</span> <b>20:00</b><br>始まり 12/21(月) ／ 終わり 1/7(木)</div>'));
+  ok('20:00 を選ぶ: 手順に時刻と日付が入る', corner(rh).includes('時刻を <b>20:00</b> にする') && corner(rh).includes('<b>12/21</b>') && corner(rh).includes('<b>1/7</b>') && !corner(rh).includes('決めた時刻'));
+  ra1.run("RM.time = '6:45'");
+  rh = ra1.run('homeHTML()');
+  ok('ほかの時刻(6:45): 入力欄に 06:45、時刻のボタンはどれも選ばれていない', rh.includes('value="06:45" class="on"') && !/data-rt="[^"]+" class="on"/.test(rh) && rh.includes('<b>6:45</b>'));
+  ok('時刻を選ぶ前の手順は「決めた時刻」・始まりは 12/21', ra1.run('remindStepsHTML("ios", null)').includes('時刻を <b>決めた時刻</b> にする') && ra1.run('remindStepsHTML("and", null)').includes('<b>12/21</b>'));
+  const ra2 = ra([2027, 1, 7, 21, 30, 0]);
+  ra2.run("RM.time = '21:00'");
+  ok('1/7 の時刻のあと: 「今日が最後の日」と出す', ra2.run('homeHTML()').includes('今日(1/7)が最後の日です。今日のうちに解こう'));
+
+  // iPhone・Android の手順(開いた端末に合うほうを先に開く。切りかえられる)
+  const osOf = ua => { const x = ra([2026, 12, 20, 9, 0, 0], { ua }); x.run("RM.time = '21:00'"); return [x.run('RM.os'), x.run('homeHTML()')]; };
+  let [ros, rhh] = osOf(IPHONE);
+  ok('iPhone で開くと iPhone の手順を先に出す', ros === 'ios' && rhh.includes('data-ros="ios" class="on"') && rhh.includes('id="remind-ios"') && !rhh.includes('id="remind-and"'));
+  ok('iPhone: 時刻入りでは開けないことの案内', rhh.includes('iPhone では、時刻が入った状態でアラームやカレンダーを開くことはできません。'));
+  ok('iPhone の手順: 時計のアラーム・リマインダー・カレンダー', ['⏰ 時計のアラーム', '✅ リマインダー', '📅 カレンダーの予定'].every(s => rhh.includes(`<summary>${s}</summary>`)));
+  ok('iPhone の手順: 3つとも終わりの日(1/7)が入る', (corner(rhh).match(/<b>1\/7<\/b>/g) || []).length >= 3);
+  ok('iPhone で開いても Android に切りかえるボタンがある', rhh.includes('<button type="button" data-ros="and">Android</button>'));
+  [ros, rhh] = osOf(ANDROID);
+  ok('Android で開くと Android の手順を先に出す', ros === 'and' && rhh.includes('data-ros="and" class="on"') && rhh.includes('id="remind-and"') && !rhh.includes('id="remind-ios"'));
+  ok('Android の手順: 時計のアラーム・Googleタスク・Googleカレンダー', ['⏰ 時計のアラーム', '✅ Googleタスク', '📅 Googleカレンダーの予定'].every(s => rhh.includes(`<summary>${s}</summary>`)));
+  ok('Android の手順: 3つとも終わりの日(1/7)が入る', (corner(rhh).match(/<b>1\/7<\/b>/g) || []).length >= 3);
+  ok('Android で開いても iPhone に切りかえるボタンがある', rhh.includes('<button type="button" data-ros="ios">iPhone</button>'));
+  ok('Android の手順: 時刻入りの画面を開くボタンはない(手順だけ)', !/data-ros="and" class="on"[\s\S]*<a /.test(rhh) && !rhh.includes('rtip'));
+  // iPad はタッチできる Mac の名乗り → iPhone。判定が「PC など」(PC・パソコン用の表示のタブレット・名乗りなし)は、はじめに選んでもらう
+  ok('iPad(Mac と同じ名乗り・指でさわる画面)は iPhone の手順を先に出す', load(K, { store: {}, date: [2026, 12, 20], ua: IPAD, touch: 5 }).run('RM.os') === 'ios');
+  [PC, TABLET_PC_VIEW, IPAD, ''].forEach(ua => {
+    const x = ra([2026, 12, 20, 9, 0, 0], { ua }); x.run("RM.time = '21:00'");
+    const hh = x.run('homeHTML()');
+    ok(`「PC など」(${ua.slice(13, 40) || '名乗りなし'}): はじめに「使っているスマホを選ぼう」と iPhone・Android のボタンだけ`, x.run('RM.os') === '' &&
+      hh.includes('<div class="ros"><p class="rask">使っているスマホを選ぼう</p><button type="button" data-ros="ios">iPhone</button><button type="button" data-ros="and">Android</button></div>') &&
+      !/remind-ios|remind-and|rsteps|data-ros="[^"]+" class="on"/.test(hh));
+    ok(`「PC など」(${ua.slice(13, 40) || '名乗りなし'}): 時刻と大きな表示は出る`, hh.includes('data-rt="21:00" class="on"') && hh.includes('<b>21:00</b>'));
+    x.run("RM.os = 'and'");
+    ok(`「PC など」(${ua.slice(13, 40) || '名乗りなし'}): 選ぶと、その手順が出る(「選ぼう」は消える)`, x.run('homeHTML()').includes('id="remind-and"') && !x.run('homeHTML()').includes('rask'));
+  });
+  const both = corner(osOf(IPHONE)[1]) + corner(osOf(ANDROID)[1]);
+  ok('コーナーに Safari と書かない', !/Safari/.test(both));
+  // 名前の入力欄がないことは「入力欄は時刻だけ」で確かめる(Android の手順の「名前(ラベル)」はアラームの名前)
+  ok('コーナーにリンク・URL・ダウンロード・名前の入力欄がない(入力欄は時刻だけ)', !/<a[\s>]|href|https?:|download|<textarea|<select|<form/.test(both) && (both.match(/<input/g) || []).length === 2 && (both.match(/<input type="time"/g) || []).length === 2);
+  // ダウンロード・外への通信・アプリを開く仕組み(試作ページで試したもの)は kadai.js に入れない
+  const kjs = read('common/kadai.js');
+  ok('外への通信がない(kadai.js に通信の命令がない)', !/fetch\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource|importScripts|new Image/.test(kjs));
+  ok('ファイルのダウンロードがない(kadai.js に Blob・ダウンロード・.ics がない)', !/Blob|createObjectURL|download|text\/calendar|\.ics|BEGIN:VCALENDAR|data:text/.test(kjs));
+  ok('カレンダー・アラームのアプリを開く仕組みがない(Googleカレンダーのリンク・intent・calshow など)', !/calendar\.google|intent:|calshow|x-apple|clock-alarm|SET_ALARM|navigator\.share|window\.open|location\.(href|assign|replace)\s*[=(]/.test(kjs));
+
+  // 10回すべて完了したら出さない(確認モードの期間の中の日で解く)
+  const rta = load(K, { store: {}, date: [2026, 12, 14, 9, 0, 0], search: '?test=1&day=2026-12-26' });
+  for (let n = 1; n <= 9; n++) solve(rta, n, false);
+  ok('9回完了: まだ出る', rta.run('homeHTML()').includes('id="remind"'));
+  solve(rta, 10, false);
+  ok('10回すべて完了: 出さない', !rta.run('homeHTML()').includes('id="remind"'));
+
+  // 画面で選ぶ(コーナーの中だけを作り直す)。選んでも課題の記録は書かない
+  const rs2 = {};
+  let rfine = true;
+  try {
+    const w = load(K, { store: rs2, date: [2026, 12, 23, 9, 0, 0], ui: true, ua: ANDROID });
+    w.run("show('home'); onClick({ target: { closest: () => ({ dataset: { rt: '21:00' } }) } });");
+    ok('画面: 時刻のボタンで選べる', w.run('RM.time') === '21:00');
+    w.run("onClick({ target: { closest: () => ({ dataset: { ros: 'ios' } }) } });");
+    ok('画面: iPhone・Android を切りかえられる', w.run('RM.os') === 'ios');
+    w.run("onChange({ target: { id: 'remindOther', value: '07:05' } });");
+    ok('画面: ほかの時刻(07:05 → 7:05)', w.run('RM.time') === '7:05');
+    w.run("onChange({ target: { id: 'remindOther', value: '' } });");
+    ok('画面: ほかの時刻を消しても、前の時刻のまま', w.run('RM.time') === '7:05');
+  } catch (e) { rfine = false; console.log(e); }
+  ok('画面: コーナーを使っても止まらない', rfine);
+  ok('時刻を選んでも、課題の記録を書かない(時刻は保存しない)', Object.keys(rs2).length === 0, Object.keys(rs2).join());
+  // 記録がある生徒でも、コーナーを使って記録が1文字も変わらない
+  const rs3 = {};
+  solve(load(K, { store: rs3, date: [2026, 12, 21, 9, 0, 0] }), 1, false);
+  const rsnap = JSON.stringify(rs3);
+  try {
+    const w = load(K, { store: rs3, date: [2026, 12, 22, 9, 0, 0], ui: true, ua: PC });
+    w.run("show('home'); onClick({ target: { closest: () => ({ dataset: { rt: '20:00' } }) } }); onClick({ target: { closest: () => ({ dataset: { ros: 'and' } }) } }); onChange({ target: { id: 'remindOther', value: '21:30' } }); homeHTML();");
+  } catch (e) { console.log(e); }
+  ok('記録のある生徒: コーナーを使っても、課題の記録は1文字も変わらない(保存名もふえない)', JSON.stringify(rs3) === rsnap && Object.keys(rs3).join() === K.storage);
 }
 
 /* ============================================================
