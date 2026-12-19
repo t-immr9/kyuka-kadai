@@ -227,7 +227,7 @@ function homeHTML() {
     const can = st === 'open' || st === 'done';
     h += `<li class="${st}"><button data-round="${n}"${can ? '' : ' disabled'}><span class="no">第${n}回</span><span class="nm">${nameHTML(r.name)}</span><span class="st">${label}</span></button></li>`;
   });
-  return h + '</ol><button class="action" data-go="submit">提出用の画面</button>' +
+  return h + '</ol>' + remindHTML() + '<button class="action" data-go="submit">提出用の画面</button>' +
     '<p class="note">記録はこの端末・このブラウザに保存されます。</p>';
 }
 // すうがくRPG・すうがくペットへのリンク(ただのリンク。押しても課題の記録は書かない。同じタブで開く)
@@ -243,6 +243,85 @@ function giftBoxHTML(f) {
     '<p class="gnote">課題と同じアプリ(Edge なら Edge、Chrome なら Chrome)で開かないと、ごほうびは届きません。</p>' +
     (TEST_MODE ? '<p class="gnote test">(確認モードの記録は RPG・ペットには届きません)</p>' : '') + '</div>';
 }
+
+/* ------------------------------------------------------------
+ * わすれないように する(はじめの画面のコーナー。CLAUDE.md「わすれないように する」)
+ *   時刻を選ぶと、始まり・終わりの日を大きく出し、アラーム・リマインダー(タスク)・カレンダーの手順に時刻と日付を入れる。
+ *   選んだ時刻は保存しない(このページを開いている間だけ覚える)。課題の記録には何も書かない。どこにも送らない。
+ *   出すのは期間の前・中で、10回すべて完了する前だけ。
+ * ------------------------------------------------------------ */
+const REMIND_TIMES = ['7:00', '17:00', '20:00', '21:00'];
+// 手順を先に開く端末: iPhone・iPad(Mac と同じ名乗りでも、指でさわる画面なら iPad)は iPhone、Android は Android。
+// わからないとき(PC、パソコン用の表示のタブレットなど)は '' にして、はじめに生徒に選んでもらう。どちらも、あとで切りかえられる
+const KK_NAV = typeof navigator !== 'undefined' ? navigator : {};
+const KK_UA = KK_NAV.userAgent || '';
+const RM = { time: '', os: /iPhone|iPad|iPod/.test(KK_UA) || (/Macintosh/.test(KK_UA) && KK_NAV.maxTouchPoints > 1) ? 'ios' : /Android/.test(KK_UA) ? 'and' : '' };
+const addDay = day => { const [y, m, d] = day.split('-').map(Number); return dayOf(new Date(y, m - 1, d + 1)); };
+const dayDiff = (a, b) => { const [y1, m1, d1] = a.split('-').map(Number), [y2, m2, d2] = b.split('-').map(Number); return Math.round((new Date(y2, m2 - 1, d2) - new Date(y1, m1 - 1, d1)) / 864e5); };
+// 選んだ時刻(「20:00」など)から、始まり・終わり・日数を決める。
+// 始まり = 課題の始まりと今日のおそいほう(今日の選んだ時刻をもう過ぎていたら明日)。終わり = 課題の終わり。
+function remindPlan(time) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(time || '');
+  if (!m) return null;
+  const hh = Number(m[1]), mm = Number(m[2]), now = nowDate(), td = dayOf(now), tm = `${hh}:${pad2(mm)}`;
+  let start = td > KADAI.start ? td : KADAI.start;
+  if (start === td && now.getHours() * 60 + now.getMinutes() >= hh * 60 + mm) start = addDay(start);
+  if (start > KADAI.end) return { hh, mm, time: tm, over: true };
+  return { hh, mm, time: tm, start, end: KADAI.end, count: dayDiff(start, KADAI.end) + 1 };
+}
+function remindHTML() {
+  const all = Object.keys(P.rounds).filter(k => P.rounds[k] && P.rounds[k].done).length >= N_ROUNDS;
+  if (today() > KADAI.end || all) return '';
+  return `<details class="remind" id="remind"><summary>⏰ わすれないように する</summary><div id="remindBody">${remindBodyHTML()}</div></details>`;
+}
+function remindBodyHTML() {
+  const p = remindPlan(RM.time), other = !!RM.time && !REMIND_TIMES.includes(RM.time);
+  return '<p class="rlead">何時にやるかを自分で決めて、自分のスマホに設定しよう</p>' +
+    '<div class="rtimes">' + REMIND_TIMES.map(t => `<button type="button" data-rt="${t}"${t === RM.time ? ' class="on"' : ''}>${t}</button>`).join('') + '</div>' +
+    `<label class="rother">ほかの時刻 <input type="time" id="remindOther" step="300"${other ? ` value="${RM.time.padStart(5, '0')}" class="on"` : ''}></label>` +
+    remindBigHTML(p) + remindSelfHTML(p);
+}
+// 選んだ時刻と日付を大きく出す(時刻を選ぶまでは、選ぶように出す)
+function remindBigHTML(p) {
+  if (!p) return '<div class="rbig none">⬆ まず、やる時刻を選ぼう</div>';
+  if (p.over) return `<div class="rbig none">今日(${mdOf(KADAI.end)})が最後の日です。今日のうちに解こう</div>`;
+  return `<div class="rbig"><span>あなたの時刻</span> <b>${p.time}</b><br>始まり ${mdOf(p.start, 1)} ／ 終わり ${mdOf(p.end, 1)}</div>`;
+}
+// 自分で設定する: iPhone と Android の手順を分ける(開いた端末に合うほうを先に開く。切りかえられる)。
+// 端末がわからないときは、はじめに「使っているスマホを選ぼう」とだけ出す
+function remindSelfHTML(p) {
+  const os = RM.os;
+  const h = '<div class="ros">' + (os ? '' : '<p class="rask">使っているスマホを選ぼう</p>') +
+    [['ios', 'iPhone'], ['and', 'Android']].map(([k, nm]) => `<button type="button" data-ros="${k}"${k === os ? ' class="on"' : ''}>${nm}</button>`).join('') + '</div>';
+  if (!os) return h;
+  // やり方を伝えるだけ(アプリを開くボタン・リンク・ファイルのダウンロードは入れない。CLAUDE.md「わすれないように する」)
+  return h + (os === 'ios' ? '<p class="rtip">iPhone では、時刻が入った状態でアラームやカレンダーを開くことはできません。下の手順で設定しよう。</p>' : '') +
+    `<div class="rsteps" id="remind-${os}">${remindStepsHTML(os, p)}</div>` +
+    `<p class="note">表示は機種によって少しちがいます。${mdOf(KADAI.end)} のあとは、アラームや予定を消しておこう。</p>`;
+}
+// 手順(選んだ時刻と日付を入れる)。ラベル・タイトルは「数学の課題」
+function remindStepsHTML(os, p) {
+  const ok = p && !p.over;
+  const T = `<b>${ok ? p.time : '決めた時刻'}</b>`, S = `<b>${mdOf(ok ? p.start : KADAI.start)}</b>`, E = `<b>${mdOf(KADAI.end)}</b>`;
+  const box = (title, items) => `<details><summary>${title}</summary><ol>${items.map(s => `<li>${s}</li>`).join('')}</ol></details>`;
+  if (os === 'ios') return [
+    box('⏰ 時計のアラーム', ['「時計」→「アラーム」→ 右上の「＋」', `時刻を ${T} にする`, '「繰り返し」で曜日をすべて選ぶ(「毎日」になる)', '「ラベル」に「数学の課題」→「保存」', `${E} のあとは、アラームをオフにしよう`]),
+    box('✅ リマインダー', ['「リマインダー」→ 下の「新規」→「数学の課題」と入れる', `ⓘ を押して「日付」をオン → ${S}`, `「時刻」をオン → ${T}`, `「繰り返し」→「毎日」、「繰り返しを終了」→ ${E}`, '「完了」']),
+    box('📅 カレンダーの予定', ['「カレンダー」→ 右上の「＋」→ タイトル「数学の課題」', `「開始」を ${S} の ${T} にする`, `「繰り返し」→「毎日」、「繰り返しを終了」→ ${E}`, '「通知」→「イベント発生時」', '「追加」'])
+  ].join('');
+  return [
+    box('⏰ 時計のアラーム', ['「時計」→「アラーム」→「＋」', `時刻を ${T} にする`, '曜日をすべて選ぶ(毎日)', '名前(ラベル)を「数学の課題」→「保存」', `${E} のあとは、アラームをオフにしよう`]),
+    box('✅ Googleタスク', ['「Googleタスク」→「＋」→「数学の課題」と入れる', `時計のマーク → 日付 ${S}、「時刻を設定」→ ${T}`, `「繰り返し」→「毎日」、終了 →「日付」${E}`, '「完了」→「保存」']),
+    box('📅 Googleカレンダーの予定', ['「Googleカレンダー」→「＋」→「予定」→ タイトル「数学の課題」', `日付 ${S}、時刻 ${T}`, `「繰り返さない」を押す →「カスタム」→ 毎日、終了「日付」${E}`, '「通知を追加」→「カスタム」→「0分前」', '「保存」'])
+  ].join('');
+}
+// コーナーの中だけを作り直す(画面全体を作り直すと、開いた見出しが閉じて一番上に戻るため)
+function refreshRemind() {
+  if (typeof document === 'undefined') return;   // 画面のないテストでは作らない
+  const b = $('#remindBody');
+  if (b) b.innerHTML = remindBodyHTML();
+}
+function remindPick(time) { RM.time = time; refreshRemind(); }
 function keyLayout(keys) {
   const fn = keys.filter(v => !DIGIT_KEYS.includes(v));
   while (fn.length % 3) fn.push('');
@@ -378,10 +457,12 @@ function onAction() {
   } else { retrySame(); show('quiz'); }
 }
 function onClick(e) {
-  const b = e.target.closest && e.target.closest('[data-key],[data-go],[data-round],[data-field]');
+  const b = e.target.closest && e.target.closest('[data-key],[data-go],[data-round],[data-field],[data-rt],[data-ros]');
   if (!b || b.disabled) return;
   const ds = b.dataset;
-  if (ds.key !== undefined) keyPress(ds.key);
+  if (ds.rt) remindPick(ds.rt);                               // わすれないように する: 時刻のボタン
+  else if (ds.ros) { RM.os = ds.ros; refreshRemind(); }       // わすれないように する: iPhone・Android の切りかえ
+  else if (ds.key !== undefined) keyPress(ds.key);
   else if (ds.field) { if (!checked) { active = ds.field; drawFields(); } }
   else if (ds.round) { if (beginRound(Number(ds.round))) show('quiz'); }
   else if (ds.go === 'action') onAction();
@@ -393,7 +474,13 @@ function onClick(e) {
 function startUI() {
   document.body.insertAdjacentHTML('afterbegin', '<main id="app"></main>');
   $('#app').addEventListener('click', onClick);
+  $('#app').addEventListener('change', onChange);
   show('home');
+}
+// わすれないように する: 「ほかの時刻」(「07:05」→「7:05」)
+function onChange(e) {
+  const t = e.target;
+  if (t && t.id === 'remindOther' && /^\d{2}:\d{2}$/.test(t.value || '')) remindPick(t.value.replace(/^0(?=\d)/, ''));
 }
 // テストでは KK_NO_UI を置いて、画面を作らずに読みこむ
 if (typeof document !== 'undefined' && typeof KK_NO_UI === 'undefined') startUI();
