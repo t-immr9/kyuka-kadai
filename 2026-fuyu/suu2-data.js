@@ -10,6 +10,8 @@
 const KADAI = {
   kadai: '2026fuyu',
   subject: 'suu2',
+  grade: 2,                              // 学年と組(提出用の画面の「組・番号」で選べる組)
+  classes: ['MA', 'MB', 'E', 'I', 'C'],
   subjectName: '数学Ⅱ',
   season: '2026 冬休み課題',
   title: '数学Ⅱ 微分法・積分法の準備',

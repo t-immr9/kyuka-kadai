@@ -1071,6 +1071,83 @@ for (const K of KADAIS) {
     ok(`画面: ${d.join('/')} ${s} で止まらない`, fine);
   });
 
+  /* ---- 7b. 組・番号(提出画面の使い回しに気づくため) ---- */
+  group(`${name}: 組・番号と確認モードの文字`);
+  {
+    const ws = {};
+    solve(load(K, { store: ws, date: [2026, 12, 21, 9, 0, 0] }), 1, false);   // 組・番号のない、前からの記録
+    const old = JSON.parse(ws[K.storage]);
+    const [G, CL] = { suu1: [1, ['M', 'E', 'I', 'C']], suu2: [2, ['MA', 'MB', 'E', 'I', 'C']], suuA: [3, ['MA', 'MB', 'E', 'I', 'C']] }[K.id];   // 先生の指示(2026-12-23)
+    const c0 = CL[0], T = n => `${G}年 ${c0} ${n}番`;
+    ok('前からの記録には who がない', !('who' in old));
+    const keep = () => { const o = JSON.parse(ws[K.storage]); delete o.who; return JSON.stringify(o) === JSON.stringify(old); };
+    const click = (a, ds) => a.run(`onClick({ target: { closest: () => ({ dataset: ${JSON.stringify(ds)} }) } })`);
+    let w = load(K, { store: ws, date: [2026, 12, 23, 9, 0, 0], ui: true });
+    ok('はじめの画面には組・番号を出さない(解く流れは変わらない)', !/data-wk|組・番号/.test(w.run('homeHTML()')));
+    click(w, { go: 'submit' });
+    ok('はじめて「提出用の画面」を押すと、組・番号の画面', w.run('view') === 'who');
+    ok('選ぶ前は「決める」を押せない', /data-who="ask" disabled/.test(w.run('whoHTML()')));
+    ok('組・番号の画面: 文字の入力欄・名前の欄がない', !/<input|<textarea|<select|名前/.test(w.run('whoHTML()')));
+    ok(`組のボタンは ${G}年の ${CL.join('・')} だけ`, [...w.run('whoHTML()').matchAll(/data-wk="([^"]*)"/g)].map(m => m[1]).join() === CL.join());
+    ok('見出しに学年が出る・書きかけの ${ } が画面に出ない', w.run('whoHTML()').includes(`<h3>組(${G}年)</h3>`) && !/\$\{|undefined/.test(w.run('whoHTML()') + w.run('submitHTML()')));
+    ok('番号のボタンは 1〜40', [...w.run('whoHTML()').matchAll(/data-wn="([^"]*)"/g)].map(m => m[1]).join() === Array.from({ length: 40 }, (_, i) => i + 1).join());
+    click(w, { wk: c0 }); click(w, { wn: '15' });
+    ok(`組と番号を選ぶと「${T(15)} に決める」`, w.run('whoHTML()').includes(T(15) + ' に決める') && !/data-who="ask" disabled/.test(w.run('whoHTML()')));
+    click(w, { who: 'ask' });
+    ok(`「${T(15)} でよいですか？」と確認する(まだ保存しない)`, w.run('whoHTML()').includes(`<b>${T(15)}</b> でよいですか？`) && !('who' in JSON.parse(ws[K.storage])));
+    click(w, { who: 'no' }); click(w, { wn: '14' }); click(w, { wn: '15' });
+    ok('「選び直す」で何度選び直しても、決める前は保存も変更の記録もしない', !('who' in JSON.parse(ws[K.storage])));
+    click(w, { who: 'ask' });
+    click(w, { who: 'yes' });
+    let who = JSON.parse(ws[K.storage]).who;
+    ok('「はい」で保存して、提出用の画面へ', w.run('view') === 'submit' && who.k === c0 && who.n === 15 && who.changes === 0, JSON.stringify(who));
+    ok(`提出用の画面に「${T(15)}」・変更の記録はない`, w.run('submitHTML()').includes(`<b>${T(15)}</b>`) && !w.run('submitHTML()').includes('番号の変更'));
+    ok('組・番号を足しても、前からの記録(回・スタンプ・途中)は1文字も変わらない', keep());
+    w = load(K, { store: ws, date: [2026, 12, 24, 18, 5, 0], ui: true });
+    click(w, { go: 'submit' });
+    ok('次からは、すぐ提出用の画面が開く', w.run('view') === 'submit');
+    ok('同じ組・番号を選び直しても、変更に数えない', w.run(`setWho('${c0}', 15)`) === true && JSON.parse(ws[K.storage]).who.changes === 0);
+    click(w, { go: 'who' }); click(w, { wn: '16' }); click(w, { who: 'ask' });
+    ok('直すときは「番号の変更」が出ることを知らせる', w.run('whoHTML()').includes(`今は ${T(15)} です。`) && w.run('whoHTML()').includes('「番号の変更」と出ます'));
+    click(w, { who: 'yes' });
+    ok('直すと「番号の変更 1回(12/24 18:05)」が出る', w.run('submitHTML()').includes(`<b>${T(16)}</b><em>番号の変更 1回(12/24 18:05)</em>`));
+    w = load(K, { store: ws, date: [2026, 12, 25, 7, 0, 0], ui: true });
+    w.run(`setWho('${c0}', 15)`);
+    ok('元の番号に戻しても、変更の記録は消えない(2回)', w.run('submitHTML()').includes(`<b>${T(15)}</b><em>番号の変更 2回(12/25 07:00)</em>`));
+    ok('直しても、前からの記録は1文字も変わらない', keep());
+    ok('範囲の外は保存しない', ['1', '9', 'A', 'F', 'Z'].concat(K.id === 'suu1' ? ['MA', 'MB'] : ['M']).every(k => w.run(`setWho('${k}', 1)`) === false) && w.run(`setWho('${c0}', 0)`) === false && w.run(`setWho('${c0}', 41)`) === false && JSON.parse(ws[K.storage]).who.changes === 2);
+    solve(w, 2, false);
+    ok('次の回を完了しても、組・番号と変更の記録が残る', JSON.parse(ws[K.storage]).who.changes === 2 && JSON.parse(ws[K.storage]).stamps.length === 2);
+    ok('こわれた who は「未設定」にして止まらない', ['1', '{"k":"<b>"}', 'null', '[]'].every(v => { w.run('P.who = ' + v); return w.run('submitHTML()').includes('組・番号 未設定'); }));
+    if (fs.existsSync(path.join(RPG, 'engine.js'))) {
+      const rc = vm.createContext({ console });
+      vm.runInContext(fs.readFileSync(path.join(RPG, 'engine.js'), 'utf8'), rc);
+      const rec = rc.MathRPG.kyuka.parse(K.storage, ws[K.storage]);
+      ok('RPG・ペットは、組・番号のある記録も読める(組・番号は読まない)', rec && rec.rounds.join() === '1,2' && !('who' in rec));
+    }
+    // 9回すべて・期間後の回・途中の回まである前からの記録でも、選ぶ・直すで変わるのは who だけ
+    const full = JSON.parse(store[K.storage]);
+    delete full.who;
+    full.work.cur = { r: 3, cleared: [true, true, false, false, false], t: 2, row: 1, rowT: 2, mustRetry: false };
+    const fs0 = { [K.storage]: JSON.stringify(full) };
+    const fw = load(K, { store: fs0, date: [2027, 1, 6, 9, 0, 0], ui: true });
+    const slist = h => h.slice(h.indexOf('<div class="scal">'), h.indexOf('</ol>'));
+    const shown = slist(fw.run('submitHTML()'));
+    click(fw, { go: 'submit' }); click(fw, { wk: CL[CL.length - 1] }); click(fw, { wn: '40' }); click(fw, { who: 'ask' }); click(fw, { who: 'yes' });
+    fw.run(`setWho('${c0}', 1)`);
+    const fo = JSON.parse(fs0[K.storage]), fwho = fo.who; delete fo.who;
+    ok(`前からの記録(完了${Object.keys(full.rounds).length}回・スタンプ${full.stamps.length}個・途中の回あり): 選んで直しても、who のほかは1文字も変わらない`, full.stamps.length === 9 && Object.keys(full.rounds).length === 10 && fwho.changes === 1 && JSON.stringify(fo) === JSON.stringify(full));
+    ok('提出用の画面のスタンプと完了日時の表示も、選ぶ前と同じ', slist(fw.run('submitHTML()')) === shown);
+    // 確認モード: 組・番号も別の保存名。提出用の画面の全体に「確認モード」を重ねる
+    const before = ws[K.storage];
+    const tw = load(K, { store: ws, date: [2026, 12, 23, 9, 0, 0], search: '?test=1', ui: true });
+    ok('確認モード: 本番の組・番号は読まない', tw.run('whoOf()') === null);
+    tw.run(`setWho('${CL[1]}', 3)`);
+    ok('確認モード: 組・番号を選んでも、本番の記録は1文字も変わらない', ws[K.storage] === before && JSON.parse(ws[K.storage + '_test']).who.k === CL[1]);
+    ok('確認モード: 提出用の画面の全体に「確認モード」を重ねる', (tw.run('submitHTML()').match(/<span>確認モード<\/span>/g) || []).length === 6);
+    ok('本番: 「確認モード」の文字は出ない', !/wmark|確認モード/.test(load(K, { store: ws, date: [2026, 12, 25] }).run('submitHTML()')));
+  }
+
   /* ---- 8. わすれないように する(はじめの画面のコーナー) ---- */
   group(`${name}: わすれないように する`);
   const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1';

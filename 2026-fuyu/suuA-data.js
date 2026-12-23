@@ -12,6 +12,8 @@
 const KADAI = {
   kadai: '2026fuyu',
   subject: 'suuA',
+  grade: 3,                              // 学年と組(提出用の画面の「組・番号」で選べる組)
+  classes: ['MA', 'MB', 'E', 'I', 'C'],
   subjectName: '数学A',
   season: '2026 冬休み課題',
   title: '数学A 整数の性質の準備',
