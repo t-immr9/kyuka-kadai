@@ -25,6 +25,9 @@ const WEEK = '日月火水木金土';
 // すうがくRPG・すうがくペット(math-rpg)。課題の記録(本番の保存名だけ)を読んで、ごほうびを渡す。課題の記録は書きかえない。
 // 同じタブで開く(新しいタブにすると、Teams などのアプリの中のブラウザでは、記録の場所が別のブラウザで開くことがあるため)
 const GAMES = [['すうがくRPG', 'https://t-immr9.github.io/math-rpg/'], ['すうがくペット', 'https://t-immr9.github.io/math-rpg/pet.html']];
+// 組・番号の画面で選べる組(課題ごとに <科目>-data.js の classes に書く)と、番号の最大
+const WHO_CLASSES = KADAI.classes || [];
+const WHO_MAX = 40;
 // 休みの名前(KADAI.kadai の末尾)→ 限定の品の季節と印(math-rpg の KYUKA_SEASONS と同じ印)
 const GIFT_SEASON = { fuyu: ['冬', '❄'], haru: ['春', '🌸'], natsu: ['夏', '🌻'] };
 
@@ -84,6 +87,7 @@ function judgeAnswer(q, input) {
 /* ============================================================
  * 4. 記録
  *    { v:1, kadai, subject, title, total, rounds:{回:{done,at,day,inPeriod}}, stamps:[日付], work:{cur, used} }
+ *    提出用の画面で組・番号を選ぶと who:{k:組, n:番号, at:はじめに選んだ日時, changes:変更の回数, changedAt:最後に変更した日時} を足す
  *    work はアプリの中だけで使う(途中の回の状態と、使った問題の回数)。RPG・ペットは rounds と stamps だけを読む
  * ============================================================ */
 let kkMemory = null;   // 保存場所が使えないとき(プレビューなど)は、このページの中だけで覚えておく
@@ -197,6 +201,22 @@ function finishRound() {
   P.work.cur = null;
   save();
   return res;
+}
+
+// 組・番号(提出画面の使い回しに気づくため。この端末の中だけに保存し、どこにも送らない)
+function whoOf() {
+  const w = P.who;
+  return w && typeof w === 'object' && WHO_CLASSES.includes(w.k) && Number.isInteger(w.n) ? w : null;
+}
+const whoText = w => `${KADAI.grade}年 ${w.k} ${w.n}番`;
+// 決める・直す。直した回数と日時は消えずに残る(同じ組・番号を選び直しただけなら、何も変えない)
+function setWho(k, n) {
+  if (!WHO_CLASSES.includes(k) || !Number.isInteger(n) || n < 1 || n > WHO_MAX) return false;
+  const old = whoOf(), at = isoLocal(nowDate());
+  if (old && old.k === k && old.n === n) return true;
+  P.who = old ? { k, n, at: old.at, changes: (old.changes || 0) + 1, changedAt: at } : { k, n, at, changes: 0 };
+  save();
+  return true;
 }
 
 /* ============================================================
@@ -367,6 +387,27 @@ function finishHTML(f) {
     `<p class="count">完了 <b>${doneCount()}</b>/${N_ROUNDS}</p><button class="action" data-go="submit">提出用の画面</button>` +
     '<button class="action sub" data-go="home">はじめの画面へ</button></div>';
 }
+// 組・番号を選ぶ画面: はじめて「提出用の画面」を押したときと、直すときだけ出す。WH は選んでいる途中の組・番号
+const WH = { k: '', n: 0, ask: false };
+function whoHTML() {
+  const old = whoOf(), ready = WH.k && WH.n;
+  let h = testBar() + '<div class="who"><button class="back" data-go="home">◀ もどる</button><h2>組・番号を選ぼう</h2>' +
+    '<p class="note">提出用の画面に出します。この端末の中だけに保存し、どこにも送りません。</p>';
+  if (WH.ask && ready) {
+    const w = whoText(WH);
+    return h + `<div class="wask"><b>${w}</b> でよいですか？` +
+      (old && (old.k !== WH.k || old.n !== WH.n) ? `<p>今は ${esc(whoText(old))} です。直すと、提出用の画面に「番号の変更」と出ます。</p>` : '') +
+      '</div><button class="action" data-who="yes">はい</button><button class="action sub" data-who="no">選び直す</button></div>';
+  }
+  h += '<h3>組(' + KADAI.grade + '年)</h3><div class="wgrid wcls">' + WHO_CLASSES.map(k => `<button type="button" data-wk="${k}"${k === WH.k ? ' class="on"' : ''}>${k}</button>`).join('') + '</div>' +
+    '<h3>番号</h3><div class="wgrid">' + Array.from({ length: WHO_MAX }, (_, i) => `<button type="button" data-wn="${i + 1}"${i + 1 === WH.n ? ' class="on"' : ''}>${i + 1}</button>`).join('') + '</div>';
+  return h + `<button class="action" data-who="ask"${ready ? '' : ' disabled'}>${ready ? whoText(WH) + ' に決める' : '組と番号を選ぼう'}</button></div>`;
+}
+function openWho() {
+  const w = whoOf();
+  WH.k = w ? w.k : ''; WH.n = w ? w.n : 0; WH.ask = false;
+  show('who');
+}
 // 提出用の画面: スマホ縦向きの1画面に収める。名前の入力欄は作らない
 function submitHTML() {
   const now = nowDate(), td = dayOf(now);
@@ -384,13 +425,16 @@ function submitHTML() {
     const rec = P.rounds[i + 1];
     return `<li><span>第${i + 1}回</span>${rec && rec.done ? `<b>${mdhm(rec.at)}</b>${rec.inPeriod ? '' : `<em>${outOf(rec.day)}</em>`}` : '<i>－</i>'}</li>`;
   }).join('');
-  const stamps = P.stamps.filter(inPeriod).length;
-  return '<div class="submit">' + (TEST_MODE ? '<p class="testmark">先生用 確認モード(提出には使えません)</p>' : '') +
+  const stamps = P.stamps.filter(inPeriod).length, w = whoOf();
+  // 確認モードは、上の1行を切り取っても本物に見えないように、画面全体に文字を重ねる
+  const mark = TEST_MODE ? `<div class="wmark" aria-hidden="true">${'<span>確認モード</span>'.repeat(6)}</div>` : '';
+  return '<div class="submit">' + mark + (TEST_MODE ? '<p class="testmark">先生用 確認モード(提出には使えません)</p>' : '') +
+    `<div class="swho"><b>${w ? esc(whoText(w)) : '組・番号 未設定'}</b>${w && w.changes ? `<em>番号の変更 ${Number(w.changes)}回(${esc(mdhm(String(w.changedAt)))})</em>` : ''}</div>` +
     `<div class="shead"><div><span class="tag">${KADAI.season}</span><h2>${KADAI.title}</h2><p>科目 ${KADAI.subjectName}　期間 ${mdOf(KADAI.start, 1)}〜${mdOf(KADAI.end, 1)}</p></div>` +
     `<div class="big">完了<b>${doneCount()}</b><small>/${N_ROUNDS}</small></div></div>` +
     `<div class="scal">${cal}</div><ol class="slist">${rs}</ol>` +
     `<p class="snote">スタンプ ${stamps}個　この画面を開いた日時 ${now.getFullYear()}/${now.getMonth() + 1}/${now.getDate()} ${pad2(now.getHours())}:${pad2(now.getMinutes())}</p>` +
-    `<p class="snote reward">${REWARD}</p><button class="back" data-go="home">◀ もどる</button></div>`;
+    `<p class="snote reward">${REWARD}</p><div class="sbtns"><button class="back" data-go="home">◀ もどる</button><button class="back" data-go="who">組・番号を直す</button></div></div>`;
 }
 
 /* ============================================================
@@ -401,6 +445,7 @@ let view = 'home', checked = false, lastResult = null, finishInfo = null, active
 const raw = { answer: '', numerator: '', denominator: '' };   // 入力欄ごとの、入力された文字
 
 function show(v) {
+  if (v === 'submit' && !whoOf()) return openWho();   // まだ組・番号を選んでいなければ、先に選んでもらう
   view = v;
   if (v === 'quiz') {
     checked = false;
@@ -408,7 +453,7 @@ function show(v) {
     raw.answer = raw.numerator = raw.denominator = '';
     active = current().q.m === 'f' ? 'numerator' : 'answer';
   }
-  $('#app').innerHTML = v === 'home' ? homeHTML() : v === 'quiz' ? quizHTML() : v === 'finish' ? finishHTML(finishInfo) : submitHTML();
+  $('#app').innerHTML = v === 'home' ? homeHTML() : v === 'quiz' ? quizHTML() : v === 'finish' ? finishHTML(finishInfo) : v === 'who' ? whoHTML() : submitHTML();
   document.body.className = 'v-' + v;
   if (v === 'quiz') { drawFields(); updateAction(); }
   if (typeof window !== 'undefined' && window.scrollTo) window.scrollTo(0, 0);
@@ -462,11 +507,17 @@ function onAction() {
   } else { retrySame(); show('quiz'); }
 }
 function onClick(e) {
-  const b = e.target.closest && e.target.closest('[data-key],[data-go],[data-round],[data-field],[data-rt],[data-ros]');
+  const b = e.target.closest && e.target.closest('[data-key],[data-go],[data-round],[data-field],[data-rt],[data-ros],[data-wk],[data-wn],[data-who]');
   if (!b || b.disabled) return;
   const ds = b.dataset;
   if (ds.rt) remindPick(ds.rt);                               // わすれないように する: 時刻のボタン
   else if (ds.ros) { RM.os = ds.ros; refreshRemind(); }       // わすれないように する: iPhone・Android の切りかえ
+  else if (ds.wk) { WH.k = ds.wk; refreshWho(); }             // 組・番号の画面
+  else if (ds.wn) { WH.n = Number(ds.wn); refreshWho(); }
+  else if (ds.who === 'ask') { WH.ask = true; show('who'); }
+  else if (ds.who === 'no') { WH.ask = false; show('who'); }
+  else if (ds.who === 'yes') { if (setWho(WH.k, WH.n)) show('submit'); }
+  else if (ds.go === 'who') openWho();
   else if (ds.key !== undefined) keyPress(ds.key);
   else if (ds.field) { if (!checked) { active = ds.field; drawFields(); } }
   else if (ds.round) { if (beginRound(Number(ds.round))) show('quiz'); }
@@ -476,6 +527,8 @@ function onClick(e) {
   }
   else show(ds.go);
 }
+// 選んだところだけを変える(画面の一番上に戻さない)
+function refreshWho() { $('#app').innerHTML = whoHTML(); }
 function startUI() {
   document.body.insertAdjacentHTML('afterbegin', '<main id="app"></main>');
   $('#app').addEventListener('click', onClick);
